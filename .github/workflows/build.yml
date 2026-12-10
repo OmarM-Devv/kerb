@@ -27,7 +27,7 @@ jobs:
       run:
         working-directory: budget
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - uses: subosito/flutter-action@v2
         with:
@@ -59,7 +59,7 @@ jobs:
       run:
         working-directory: budget
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - uses: subosito/flutter-action@v2
         with:
@@ -100,11 +100,14 @@ jobs:
           ls -la Kerb-unsigned.ipa
 
       - name: Upload IPA artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: Kerb-unsigned-ipa
+          # archive: false uploads the .ipa itself (not wrapped in a zip); the
+          # artifact is then named after the file: Kerb-unsigned.ipa
           path: budget/Kerb-unsigned.ipa
+          archive: false
           if-no-files-found: error
+          retention-days: 30
 
       # Every push to main publishes a release tagged kerb-build-<run number>
       # and marks it latest, so this link always serves the newest build:

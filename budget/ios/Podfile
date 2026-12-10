@@ -38,6 +38,24 @@ target 'Runner' do
 end
 
 post_install do |installer|
+  # Kerb: gRPC 1.62 (pulled in by cloud_firestore / Firebase 10.x) uses
+  # `Traits::template CallSeqFactory(...)` with no template argument list,
+  # which clang in Xcode 16.3+ rejects ("A template argument list is expected
+  # after a name prefixed by the template keyword"). Drop the redundant
+  # `template` keyword in the downloaded pod sources.
+  %w[gRPC-Core gRPC-C++].each do |pod_name|
+    pod_dir = File.join(installer.sandbox.root.to_s, pod_name)
+    next unless File.directory?(pod_dir)
+    Dir.glob(File.join(pod_dir, '**', '*.{h,cc}')).each do |path|
+      contents = File.binread(path)
+      next unless contents.match?(/::template \w+\(/)
+      patched = contents.gsub(/::template (\w+)\(/, '::\\1(')
+      File.chmod(0644, path)
+      File.binwrite(path, patched)
+      Pod::UI.puts "Kerb: patched #{path.sub(installer.sandbox.root.to_s + '/', '')}"
+    end
+  end
+
   installer.pods_project.targets.each do |target|
     flutter_additional_ios_build_settings(target)
 
