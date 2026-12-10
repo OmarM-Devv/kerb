@@ -1,0 +1,78 @@
+// Kerb: work that runs when the app opens and each time it comes back to
+// the foreground. Wired in lib/main.dart via KerbLifecycle.
+//
+// Order matters:
+//   1. pull Apple Pay taps queued by the App Intent (instant logs),
+//   2. Monzo incremental sync (dedupes against step 1),
+//   3. re-check category caps and fire 80% / 100% alerts.
+// Every step is isolated: a failure in one never blocks the others or the app.
+
+import 'package:budget/struct/settings.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+
+Future<void> _safe(String name, Future<void> Function() task) async {
+  try {
+    await task();
+  } catch (e, s) {
+    // Never log transaction data or tokens here, only the failure type.
+    debugPrint("Kerb task '$name' failed: ${e.runtimeType}");
+    if (kDebugMode) debugPrintStack(stackTrace: s);
+  }
+}
+
+bool _running = false;
+
+Future<void> kerbOnAppOpen() async {
+  if (_running) return;
+  if (appStateSettings["hasOnboarded"] != true) return;
+  _running = true;
+  try {
+    // --- 1. Apple Pay pending queue (budgeting/shortcuts feature) ---
+
+    // --- end 1 ---
+
+    // --- 2. Monzo sync (Monzo feature) ---
+
+    // --- end 2 ---
+
+    // --- 3. Category cap alerts (budgeting feature) ---
+
+    // --- end 3 ---
+  } finally {
+    _running = false;
+  }
+}
+
+class KerbLifecycle extends StatefulWidget {
+  const KerbLifecycle({required this.child, super.key});
+  final Widget child;
+
+  @override
+  State<KerbLifecycle> createState() => _KerbLifecycleState();
+}
+
+class _KerbLifecycleState extends State<KerbLifecycle>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    // Give the database and settings a moment to finish initialising.
+    Future.delayed(const Duration(seconds: 2), () => _safe("open", kerbOnAppOpen));
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _safe("resume", kerbOnAppOpen);
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}

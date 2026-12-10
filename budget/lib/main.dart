@@ -1,3 +1,4 @@
+import 'package:budget/kerb/kerb_startup.dart';
 import 'package:budget/functions.dart';
 import 'package:budget/pages/accountsPage.dart';
 import 'package:budget/pages/autoTransactionsPageEmail.dart';
@@ -157,7 +158,9 @@ class App extends StatelessWidget {
                 child: WatchForDayChange(
                   child: WatchSelectedWalletPk(
                     child: WatchAllWallets(
-                      child: child ?? SizedBox.shrink(),
+                      child: KerbLifecycle(
+                        child: child ?? SizedBox.shrink(),
+                      ),
                     ),
                   ),
                 ),
