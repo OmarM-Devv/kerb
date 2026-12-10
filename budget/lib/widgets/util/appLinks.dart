@@ -1,3 +1,4 @@
+import 'package:budget/kerb/kerb_links.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:budget/database/tables.dart';
@@ -276,6 +277,8 @@ Future processMessageToParse(
 
 Future executeAppLink(BuildContext? context, Uri uri,
     {Function(dynamic)? onDebug}) async {
+  // Kerb: Monzo OAuth redirect and Apple Pay auto-log links
+  if (await kerbHandleAppLink(context, uri)) return;
   if (appStateSettings["hasOnboarded"] != true) return;
   if (!appLinksThrottler.canProceed()) return;
 

@@ -1,0 +1,28 @@
+// Kerb: handles kerb:// URLs before Cashew's own app-link handling.
+//
+//   kerb://monzo-auth?code=...&state=...   Monzo OAuth redirect (Monzo feature)
+//   kerb://applepay?merchant=..&amount=..&card=..  Shortcuts auto-log (budgeting feature)
+//
+// Returns true when Kerb handled the link, so Cashew's handler is skipped.
+// Called before Cashew's throttle and onboarding checks so the OAuth
+// redirect is never dropped.
+
+import 'package:flutter/material.dart';
+
+Future<bool> kerbHandleAppLink(BuildContext? context, Uri uri) async {
+  if (uri.scheme != "kerb") return false;
+  final String route = uri.host.isNotEmpty
+      ? uri.host
+      : (uri.pathSegments.isNotEmpty ? uri.pathSegments.first : "");
+
+  // --- Monzo OAuth redirect (Monzo feature) ---
+
+  // --- end Monzo ---
+
+  // --- Apple Pay / Shortcuts (budgeting feature) ---
+
+  // --- end Apple Pay ---
+
+  debugPrint("Kerb: unhandled link route '$route'");
+  return false;
+}
