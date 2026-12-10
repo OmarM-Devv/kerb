@@ -1,0 +1,304 @@
+import 'package:budget/kerb/categorise/categoriser.dart';
+import 'package:budget/kerb/monzo/monzo_api.dart';
+import 'package:budget/kerb/monzo/monzo_ledger.dart';
+import 'package:budget/kerb/monzo/monzo_state.dart';
+import 'package:budget/kerb/monzo/monzo_sync.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'fake_monzo.dart';
+
+void main() {
+  late MonzoTestRig rig;
+  late DateTime now;
+
+  Future<void> approve({Duration ago = const Duration(minutes: 1)}) async {
+    final MonzoSyncState s = await MonzoSyncState.load(rig.store);
+    s.approvedAt = rig.fake.now.subtract(ago);
+    await s.save(rig.store);
+  }
+
+  Future<MonzoImportMap> map() => MonzoImportMap.load(rig.store);
+
+  setUp(() async {
+    rig = MonzoTestRig();
+    now = rig.fake.now;
+    await rig.fake.connect(rig.secrets);
+  });
+
+  test('first sync pulls the full history from account creation, in pages',
+      () async {
+    await approve();
+    for (int i = 0; i < 250; i++) {
+      rig.fake.addTx(fakeTx('tx_${i.toString().padLeft(4, '0')}',
+          DateTime.utc(2023, 2, 1).add(Duration(days: i * 3)), -(100 + i),
+          merchant: 'Fake Shop $i', category: 'shopping'));
+    }
+    final MonzoSyncResult r = await rig.sync.run();
+    expect(r.fullHistory, isTrue);
+    expect(r.inserted, 250);
+    expect(rig.ledger.transactions, hasLength(250));
+
+    final reqs = rig.fake.requestsTo('/transactions');
+    expect(reqs, hasLength(3));
+    expect(reqs[0].url.queryParameters['since'], '2023-01-15T09:00:00Z');
+    expect(reqs[1].url.queryParameters['since'], 'tx_0099');
+    expect(reqs[2].url.queryParameters['since'], 'tx_0199');
+
+    final MonzoSyncState s = await MonzoSyncState.load(rig.store);
+    expect(s.fullHistoryDone, isTrue);
+    expect(s.importedCount, 250);
+    expect(s.accountLabel, 'Current account (ending 0001)');
+    expect(rig.ledger.wallets.values, ['Monzo']);
+    expect(rig.ledger.transactions.values.every((t) => t.walletPk == s.walletPk),
+        isTrue);
+
+    // Amount in pounds with sign kept, title from merchant.
+    final LedgerTransaction first =
+        rig.ledger.transactions[(await map()).records['tx_0000']!.pk]!;
+    expect(first.amount, -1.0);
+    expect(first.name, 'Fake Shop 0');
+    expect(first.categoryPk, CashewDefaultCategory.shopping);
+  });
+
+  test('then incremental with a 3-day overlap, no duplicates', () async {
+    await approve();
+    rig.fake.addTx(fakeTx('tx_a', now.subtract(const Duration(days: 10)), -500,
+        merchant: 'Fake A'));
+    await rig.sync.run();
+    rig.fake.now = now.add(const Duration(hours: 2));
+    rig.fake.addTx(fakeTx('tx_b', now.add(const Duration(hours: 1)), -600,
+        merchant: 'Fake B'));
+    rig.fake.requests.clear();
+    final MonzoSyncResult r = await rig.sync.run();
+    expect(r.fullHistory, isFalse);
+    expect(r.inserted, 1);
+    expect(rig.ledger.transactions, hasLength(2));
+    final String since =
+        rig.fake.requestsTo('/transactions').first.url.queryParameters['since']!;
+    // Newest synced transaction (tx_a, 10 days ago) minus the 3-day overlap.
+    expect(DateTime.parse(since),
+        now.subtract(const Duration(days: 13)));
+  });
+
+  test('incremental since is clamped to the last 89 days', () async {
+    final MonzoSyncState s = await MonzoSyncState.load(rig.store);
+    s.approvedAt = now.subtract(const Duration(days: 300));
+    s.fullHistoryDone = true;
+    s.lastTransactionAt = now.subtract(const Duration(days: 200));
+    await s.save(rig.store);
+    await rig.sync.run();
+    final String since =
+        rig.fake.requestsTo('/transactions').first.url.queryParameters['since']!;
+    expect(DateTime.parse(since), now.subtract(const Duration(days: 89)));
+  });
+
+  test('missed the 5-minute window: falls back to 89 days and flags partial',
+      () async {
+    await approve(ago: const Duration(minutes: 10));
+    rig.fake.addTx(fakeTx('tx_x', now.subtract(const Duration(days: 5)), -100,
+        merchant: 'Fake X'));
+    final MonzoSyncResult r = await rig.sync.run();
+    expect(r.partial, isTrue);
+    expect(DateTime.parse(
+            rig.fake.requestsTo('/transactions').first.url.queryParameters['since']!),
+        now.subtract(const Duration(days: 89)));
+    final MonzoSyncState s = await MonzoSyncState.load(rig.store);
+    expect(s.fullHistoryDone, isTrue);
+    expect(s.fullHistoryPartial, isTrue);
+  });
+
+  test('full history refused by Monzo (403) falls back to 89 days', () async {
+    await approve();
+    rig.fake.rejectOlderThan90Days = true;
+    rig.fake.addTx(fakeTx('tx_old', DateTime.utc(2024, 1, 1), -100,
+        merchant: 'Fake Old'));
+    rig.fake.addTx(fakeTx('tx_recent', now.subtract(const Duration(days: 3)),
+        -200, merchant: 'Fake Recent'));
+    final MonzoSyncResult r = await rig.sync.run();
+    expect(r.partial, isTrue);
+    expect(r.inserted, 1);
+    expect((await map()).records.keys, ['tx_recent']);
+  });
+
+  test('skips declines, pot transfers and moves between own accounts',
+      () async {
+    await approve();
+    final DateTime t = now.subtract(const Duration(days: 2));
+    rig.fake
+      ..addTx(fakeTx('tx_declined', t, -5000,
+          merchant: 'Fake Big Shop', declineReason: 'INSUFFICIENT_FUNDS'))
+      ..addTx(fakeTx('tx_pot_meta', t, -2000,
+          metadata: {'pot_id': 'pot_FAKE1'}, description: 'pot_FAKE1',
+          category: 'savings'))
+      ..addTx(fakeTx('tx_pot_scheme', t, 1500,
+          scheme: 'uk_retail_pot', description: 'pot_FAKE1'))
+      ..addTx(fakeTx('tx_savings', t, -300, category: 'savings'))
+      ..addTx(fakeTx('tx_own_account', t, -10000,
+          category: 'transfers', scheme: 'payport_faster_payments',
+          counterparty: {'account_id': 'acc_FAKEJOINT', 'name': 'Joint'}))
+      ..addTx(fakeTx('tx_own_user', t, 2500,
+          category: 'transfers', counterparty: {'user_id': fakeUserId}))
+      // These are imported:
+      ..addTx(fakeTx('tx_card', t, -450, merchant: 'Fake Bakery',
+          category: 'eating_out'))
+      ..addTx(fakeTx('tx_dd', t, -3999, description: 'FAKE ENERGY DD',
+          category: 'bills', scheme: 'bacs'))
+      ..addTx(fakeTx('tx_fps_out', t, -2000, category: 'transfers',
+          scheme: 'payport_faster_payments',
+          counterparty: {'name': 'Fake Friend', 'user_id': 'user_OTHER'}))
+      ..addTx(fakeTx('tx_salary', t, 150000, category: 'income',
+          scheme: 'bacs', counterparty: {'name': 'Fake Employer Ltd'}));
+    final MonzoSyncResult r = await rig.sync.run();
+    expect(r.skipped, 6);
+    expect(r.inserted, 4);
+    final MonzoImportMap m = await map();
+    expect(m.records.keys.toSet(),
+        {'tx_card', 'tx_dd', 'tx_fps_out', 'tx_salary'});
+    LedgerTransaction tx(String id) =>
+        rig.ledger.transactions[m.records[id]!.pk]!;
+    expect(tx('tx_card').categoryPk, CashewDefaultCategory.dining);
+    expect(tx('tx_dd').name, 'FAKE ENERGY DD');
+    expect(tx('tx_dd').categoryPk, CashewDefaultCategory.billsFees);
+    expect(tx('tx_fps_out').name, 'Fake Friend');
+    expect(tx('tx_fps_out').categoryPk, CashewDefaultCategory.shopping);
+    expect(tx('tx_salary').amount, 1500.0);
+    expect(tx('tx_salary').categoryPk, CashewDefaultCategory.income);
+  });
+
+  test('settled amount change updates the existing app transaction', () async {
+    await approve();
+    rig.fake.addTx(fakeTx('tx_hotel', now.subtract(const Duration(days: 1)),
+        -10000, merchant: 'Fake Hotel', category: 'holidays', settled: false));
+    await rig.sync.run();
+    final String pk = (await map()).records['tx_hotel']!.pk;
+    expect(rig.ledger.transactions[pk]!.amount, -100.0);
+
+    rig.fake.txById('tx_hotel')!
+      ..['amount'] = -8550
+      ..['settled'] = now.toIso8601String();
+    rig.fake.now = now.add(const Duration(hours: 1));
+    final MonzoSyncResult r = await rig.sync.run();
+    expect(r.updated, 1);
+    expect(r.inserted, 0);
+    expect(rig.ledger.transactions, hasLength(1));
+    expect(rig.ledger.transactions[pk]!.amount, -85.5);
+    expect((await map()).records['tx_hotel']!.settled, isTrue);
+  });
+
+  test('old pending transactions outside the overlap are re-read by id',
+      () async {
+    await approve();
+    rig.fake.addTx(fakeTx('tx_fuel', now.subtract(const Duration(days: 10)),
+        -9900, merchant: 'Fake Fuel', settled: false));
+    rig.fake.addTx(fakeTx('tx_recent', now.subtract(const Duration(days: 1)),
+        -100, merchant: 'Fake Recent'));
+    await rig.sync.run();
+    rig.fake.txById('tx_fuel')!['amount'] = -4210;
+    rig.fake.requests.clear();
+    rig.fake.now = now.add(const Duration(hours: 1));
+    final MonzoSyncResult r = await rig.sync.run();
+    expect(rig.fake.requestsTo('/transactions/tx_fuel'), hasLength(1));
+    expect(r.updated, 1);
+    final String pk = (await map()).records['tx_fuel']!.pk;
+    expect(rig.ledger.transactions[pk]!.amount, -42.1);
+  });
+
+  test('links to an existing Apple Pay log instead of inserting', () async {
+    await approve();
+    final DateTime tap = now.subtract(const Duration(hours: 5));
+    rig.ledger.addApplePay(LedgerTransaction(
+      pk: 'ap-1',
+      name: 'Fake Coffee',
+      amount: -3.2,
+      date: tap,
+      categoryPk: CashewDefaultCategory.dining,
+      walletPk: 'wallet-cash',
+    ));
+    // Same amount, a few seconds later, noisy merchant descriptor.
+    rig.fake.addTx(fakeTx('tx_coffee', tap.add(const Duration(seconds: 8)),
+        -320, merchant: 'FAKE COFFEE #123 LONDON', category: 'eating_out'));
+    // A second identical coffee later that day is a separate purchase.
+    rig.fake.addTx(fakeTx('tx_coffee2', tap.add(const Duration(hours: 3)),
+        -320, merchant: 'FAKE COFFEE #123 LONDON', category: 'eating_out'));
+    final MonzoSyncResult r = await rig.sync.run();
+    expect(r.linked, 1);
+    expect(r.inserted, 1);
+    expect(rig.ledger.transactions, hasLength(2));
+    final MonzoImportMap m = await map();
+    expect(m.records['tx_coffee']!.pk, 'ap-1');
+    expect(m.records['tx_coffee']!.linkedApplePay, isTrue);
+    final MonzoSyncState s = await MonzoSyncState.load(rig.store);
+    expect(rig.ledger.transactions['ap-1']!.walletPk, s.walletPk);
+    expect(m.records['tx_coffee2']!.pk, isNot('ap-1'));
+  });
+
+  test('a different amount is not linked to Apple Pay', () async {
+    await approve();
+    final DateTime tap = now.subtract(const Duration(hours: 5));
+    rig.ledger.addApplePay(LedgerTransaction(
+        pk: 'ap-2', name: 'Fake Fuel', amount: -1.0, date: tap,
+        categoryPk: '4', walletPk: 'w'));
+    rig.fake.addTx(fakeTx('tx_fuel', tap, -6000, merchant: 'Fake Fuel'));
+    final MonzoSyncResult r = await rig.sync.run();
+    expect(r.linked, 0);
+    expect(r.inserted, 1);
+  });
+
+  test('learns from a re-categorisation and applies it to new imports',
+      () async {
+    await approve();
+    rig.fake.addTx(fakeTx('tx_p1', now.subtract(const Duration(days: 1)), -499,
+        merchant: 'Fake Sandwich Bar', category: 'eating_out'));
+    await rig.sync.run();
+    final String pk = (await map()).records['tx_p1']!.pk;
+    expect(rig.ledger.transactions[pk]!.categoryPk, CashewDefaultCategory.dining);
+
+    // Omar moves it to Entertainment in the app.
+    rig.ledger.setCategory(pk, CashewDefaultCategory.entertainment);
+    rig.fake.now = now.add(const Duration(hours: 1));
+    rig.fake.addTx(fakeTx('tx_p2', now.add(const Duration(minutes: 30)), -525,
+        merchant: 'Fake Sandwich Bar', category: 'eating_out'));
+    final MonzoSyncResult r = await rig.sync.run();
+    expect(r.learned, 1);
+    final MonzoImportMap m = await map();
+    expect(m.records['tx_p1']!.categoryPk, CashewDefaultCategory.entertainment);
+    expect(rig.ledger.transactions[m.records['tx_p2']!.pk]!.categoryPk,
+        CashewDefaultCategory.entertainment);
+
+    // Nothing new to learn the next time.
+    expect(await rig.sync.learnCorrections(), 0);
+  });
+
+  test('a transaction deleted in the app is not re-created', () async {
+    await approve();
+    rig.fake.addTx(fakeTx('tx_del', now.subtract(const Duration(days: 1)), -100,
+        merchant: 'Fake Deleted'));
+    await rig.sync.run();
+    rig.ledger.transactions.clear();
+    rig.fake.now = now.add(const Duration(hours: 1));
+    final MonzoSyncResult r = await rig.sync.run(forceFull: true);
+    expect(r.inserted, 0);
+    expect(rig.ledger.transactions, isEmpty);
+    expect((await map()).records['tx_del']!.deleted, isTrue);
+  });
+
+  test('a closed saved account falls back to the open current account',
+      () async {
+    await approve();
+    await rig.secrets.write('kerb.monzo.account_id', 'acc_FAKECLOSED');
+    await rig.sync.run();
+    expect(
+        rig.fake.requestsTo('/transactions').first.url.queryParameters['account_id'],
+        fakeAccountId);
+  });
+
+  test('lapsed approval surfaces as MonzoInsufficientPermissions', () async {
+    await approve(ago: const Duration(days: 91));
+    final MonzoSyncState s = await MonzoSyncState.load(rig.store);
+    s.fullHistoryDone = true;
+    await s.save(rig.store);
+    rig.fake.approved = false;
+    await expectLater(
+        rig.sync.run(), throwsA(isA<MonzoInsufficientPermissions>()));
+  });
+}

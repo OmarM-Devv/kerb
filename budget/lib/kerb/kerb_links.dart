@@ -7,6 +7,7 @@
 // Called before Cashew's throttle and onboarding checks so the OAuth
 // redirect is never dropped.
 
+import 'package:budget/kerb/monzo/monzo_app.dart';
 import 'package:flutter/material.dart';
 
 Future<bool> kerbHandleAppLink(BuildContext? context, Uri uri) async {
@@ -16,6 +17,12 @@ Future<bool> kerbHandleAppLink(BuildContext? context, Uri uri) async {
       : (uri.pathSegments.isNotEmpty ? uri.pathSegments.first : "");
 
   // --- Monzo OAuth redirect (Monzo feature) ---
+  if (route == "monzo-auth") {
+    // Runs the token exchange; approval polling and the full-history
+    // import continue in the background (see monzo_app.dart / monzo_service.dart).
+    await monzoHandleAuthRedirect(uri);
+    return true;
+  }
 
   // --- end Monzo ---
 

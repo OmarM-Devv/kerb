@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Back to Kerb</title>
+<style>
+  body { font-family: -apple-system, system-ui, sans-serif; margin: 2rem; line-height: 1.5; color: #222; }
+  a.button { display: inline-block; padding: .8rem 1.2rem; border-radius: .6rem; background: #14233c; color: #fff; text-decoration: none; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<!--
+  Kerb: fallback OAuth redirect page for Monzo sync.
+
+  Only used if Monzo will not accept kerb://monzo-auth as a redirect URL.
+  Register https://omarm-devv.github.io/kerb/monzo-redirect/ as the client's
+  redirect URL instead and pick the same option in Kerb's Monzo settings.
+
+  This page runs entirely in the browser. It sends nothing anywhere: it only
+  copies the `code` and `state` query parameters into a kerb://monzo-auth
+  link and opens it, so the Kerb app on this phone does the token exchange.
+  No analytics, no external scripts, no storage.
+-->
+<h1>Returning to Kerb...</h1>
+<p id="msg">If Kerb doesn't open, tap the button.</p>
+<p><a id="open" class="button hidden" href="#">Open Kerb</a></p>
+<script>
+(function () {
+  var params = new URLSearchParams(window.location.search);
+  var out = new URLSearchParams();
+  ["code", "state", "error", "error_description"].forEach(function (k) {
+    var v = params.get(k);
+    if (v !== null) out.set(k, v);
+  });
+  var msg = document.getElementById("msg");
+  var link = document.getElementById("open");
+  if (!out.has("code") && !out.has("error")) {
+    msg.textContent = "This page is for returning from Monzo login to the Kerb app. Nothing to do here.";
+    return;
+  }
+  var target = "kerb://monzo-auth?" + out.toString();
+  // Remove the one-time code from the address bar and history.
+  if (window.history && window.history.replaceState) {
+    window.history.replaceState(null, "", window.location.pathname);
+  }
+  link.href = target;
+  link.classList.remove("hidden");
+  window.location.replace(target);
+})();
+</script>
+</body>
+</html>
