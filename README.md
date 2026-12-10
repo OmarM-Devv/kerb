@@ -1,3 +1,32 @@
+# Kerb
+
+Kerb is a personal iPhone finance app for one person, built on top of Cashew. It adds:
+
+- **Monzo read-only sync**: pulls transactions from Monzo into Kerb. It never moves money.
+- **Apple Pay auto-log**: an iOS Shortcuts "Transaction" automation logs each Apple Pay payment in the background, without opening the app.
+- **Category caps**: a spending limit for each category.
+- **Payday-to-payday budget**: the budget period runs from one payday to the next, not by calendar month.
+
+> **This is a fork of [Cashew](https://github.com/jameskokoska/Cashew), licensed under GPL-3.0; all original credit to its author, James Kokoska.**
+> Kerb is a personal, unofficial build. It is not affiliated with or endorsed by Cashew or its author, and it is distributed under the same GPL-3.0 licence (see [LICENSE](LICENSE)).
+
+## Install and set up
+
+- **Download:** the latest unsigned IPA is on the [Releases page](https://github.com/OmarM-Devv/kerb/releases/latest). Every push to `main` builds a new release ([direct download of the newest build](https://github.com/OmarM-Devv/kerb/releases/latest/download/Kerb-unsigned.ipa)).
+- **[docs/SIDELOAD.md](docs/SIDELOAD.md):** install the IPA on an iPhone from a Windows PC (Sideloadly or AltStore), plus the 7-day re-signing routine.
+- **[docs/MONZO-SETUP.md](docs/MONZO-SETUP.md):** connect Monzo (read-only).
+- **[docs/SHORTCUTS-SETUP.md](docs/SHORTCUTS-SETUP.md):** set up the Apple Pay "Transaction" automation using the "Log Apple Pay payment" action.
+
+## Building
+
+GitHub Actions (`.github/workflows/build.yml`) runs `flutter analyze` and `flutter test` on every push and pull request, and builds `Kerb-unsigned.ipa` on macOS with Flutter 3.24.5. To build it yourself on a Mac: `cd budget && flutter build ios --release --no-codesign`.
+
+Kerb-specific Dart code lives in `budget/lib/kerb/`, with tests in `budget/test/kerb/`. The Apple Pay Shortcuts action is native Swift in `budget/ios/Runner/LogApplePayIntent.swift`.
+
+---
+
+# Original Cashew README
+
 <h1 align="center" style="font-size:28px; line-height:1"><b>Cashew</b></h1>
 
 
