@@ -1,0 +1,132 @@
+name: Build
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+# Cancel superseded runs on feature branches, but never on main (every main
+# build becomes a release).
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: "3.24.5"
+
+jobs:
+  test:
+    name: Analyze and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: budget
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - run: flutter --version
+
+      - name: flutter pub get
+        run: flutter pub get
+
+      - name: Analyze whole project (upstream Cashew warnings allowed)
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Analyze Kerb code (strict)
+        run: flutter analyze lib/kerb test/kerb
+
+      - name: Run tests
+        run: flutter test
+
+  ios:
+    name: Build unsigned iOS IPA
+    runs-on: macos-latest
+    timeout-minutes: 75
+    permissions:
+      contents: write # only used by the release step, which runs on main only
+    defaults:
+      run:
+        working-directory: budget
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Toolchain versions
+        run: |
+          sw_vers
+          xcodebuild -version
+          pod --version
+          flutter --version
+
+      - name: flutter pub get
+        run: flutter pub get
+
+      - name: Build iOS (release, no codesign)
+        run: flutter build ios --release --no-codesign --build-number "${{ github.run_number }}"
+
+      - name: Check App Intents metadata and AppIntents linkage
+        run: |
+          APP=build/ios/iphoneos/Runner.app
+          if [ ! -d "$APP/Metadata.appintents" ]; then
+            echo "::error::Metadata.appintents missing from Runner.app; the Apple Pay Shortcuts action would not appear"
+            exit 1
+          fi
+          ls -la "$APP/Metadata.appintents"
+          echo "AppIntents load command (LC_LOAD_WEAK_DYLIB means iOS < 16 still launches):"
+          otool -l "$APP/Runner" | grep -B3 "AppIntents.framework" || echo "AppIntents not linked"
+
+      - name: Package Kerb-unsigned.ipa
+        run: |
+          rm -rf Payload Kerb-unsigned.ipa
+          mkdir Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/Runner.app
+          zip -qry Kerb-unsigned.ipa Payload
+          ls -la Kerb-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Kerb-unsigned-ipa
+          path: budget/Kerb-unsigned.ipa
+          if-no-files-found: error
+
+      # Every push to main publishes a release tagged kerb-build-<run number>
+      # and marks it latest, so this link always serves the newest build:
+      # https://github.com/<owner>/<repo>/releases/latest/download/Kerb-unsigned.ipa
+      - name: Publish GitHub Release (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          VERSION_NAME=$(grep -E '^version:' pubspec.yaml | sed -E 's/^version:[[:space:]]*//; s/\+.*//')
+          TAG="kerb-build-${RUN_NUMBER}"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          {
+            echo "Unsigned Kerb build ${RUN_NUMBER} (version ${VERSION_NAME}) from commit ${SHORT_SHA}."
+            echo
+            echo "Install Kerb-unsigned.ipa with Sideloadly or AltStore; see docs/SIDELOAD.md."
+            echo "Installing over an existing Kerb keeps your data."
+          } > release-notes.md
+          gh release create "$TAG" Kerb-unsigned.ipa \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Kerb ${VERSION_NAME} (build ${RUN_NUMBER})" \
+            --notes-file release-notes.md \
+            --latest
