@@ -1,3 +1,4 @@
+import 'package:budget/kerb/kerb_hub_page.dart';
 import 'package:budget/colors.dart';
 import 'package:budget/database/tables.dart' hide AppSettings;
 import 'package:budget/pages/aboutPage.dart';
@@ -560,6 +561,13 @@ class SettingsPageContent extends StatelessWidget {
           icon: appStateSettings["outlinedIcons"]
               ? Icons.app_registration_outlined
               : Icons.app_registration_rounded,
+        ),
+
+        SettingsHeader(title: "Kerb"),
+        SettingsContainerOpenPage(
+          openPage: KerbHubPage(),
+          title: "Kerb: payday, caps, Monzo, Apple Pay",
+          icon: Icons.savings_rounded,
         ),
 
         SettingsHeader(title: "tools-and-extras".tr()),

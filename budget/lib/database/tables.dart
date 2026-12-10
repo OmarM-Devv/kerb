@@ -125,6 +125,9 @@ enum MethodAdded {
   csv,
   preview,
   appLink,
+  // Kerb additions (appended so existing stored indexes are unchanged)
+  monzo,
+  applePay,
 }
 
 enum SharedStatus { waiting, shared, error }

@@ -1,3 +1,4 @@
+import 'package:budget/kerb/home/kerb_home_summary.dart';
 import 'package:budget/colors.dart';
 import 'package:budget/database/generatePreviewData.dart';
 import 'package:budget/database/tables.dart';
@@ -327,6 +328,8 @@ class HomePageState extends State<HomePage> with TickerProviderStateMixin {
                             ),
                           )
                         : SizedBox(height: 5),
+                    // Kerb: safe-to-spend, payday countdown and cap alerts
+                    KerbHomeSummary(),
                     // Not full screen
                     if (enableDoubleColumn(context) != true) ...[
                       KeepAliveClientMixin(child: HomePageRatingBox()),
