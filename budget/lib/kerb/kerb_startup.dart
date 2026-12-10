@@ -10,6 +10,8 @@
 import 'package:budget/struct/settings.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:budget/kerb/caps/cap_alerts_app.dart';
+import 'package:budget/kerb/shortcuts/apple_pay_app.dart';
 
 Future<void> _safe(String name, Future<void> Function() task) async {
   try {
@@ -29,7 +31,7 @@ Future<void> kerbOnAppOpen() async {
   _running = true;
   try {
     // --- 1. Apple Pay pending queue (budgeting/shortcuts feature) ---
-
+    await _safe("applePayQueue", kerbDrainApplePayQueue);
     // --- end 1 ---
 
     // --- 2. Monzo sync (Monzo feature) ---
@@ -37,7 +39,7 @@ Future<void> kerbOnAppOpen() async {
     // --- end 2 ---
 
     // --- 3. Category cap alerts (budgeting feature) ---
-
+    await _safe("capAlerts", kerbCheckCapAlerts);
     // --- end 3 ---
   } finally {
     _running = false;
