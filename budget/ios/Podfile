@@ -38,6 +38,15 @@ target 'Runner' do
 end
 
 post_install do |installer|
+  # Kerb: the Runner target imports the plugin frameworks too, so it needs
+  # the same non-modular-include allowance (see the per-pod setting below).
+  installer.aggregate_targets.each do |aggregate|
+    aggregate.xcconfigs.each do |config_name, xcconfig|
+      xcconfig.attributes['CLANG_ALLOW_NON_MODULAR_INCLUDES_IN_FRAMEWORK_MODULES'] = 'YES'
+      xcconfig.save_as(aggregate.xcconfig_path(config_name))
+    end
+  end
+
   # Kerb: gRPC 1.62 (pulled in by cloud_firestore / Firebase 10.x) uses
   # `Traits::template CallSeqFactory(...)` with no template argument list,
   # which clang in Xcode 16.3+ rejects ("A template argument list is expected
