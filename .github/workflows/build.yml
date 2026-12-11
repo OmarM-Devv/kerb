@@ -78,7 +78,16 @@ jobs:
         run: flutter pub get
 
       - name: Build iOS (release, no codesign)
-        run: flutter build ios --release --no-codesign --build-number "${{ github.run_number }}"
+        run: |
+          set -o pipefail
+          if ! flutter build ios --release --no-codesign --build-number "${{ github.run_number }}" -v > ios-build.log 2>&1; then
+            echo "::group::Errors from the Xcode build"
+            grep -nE "(error:|Error:|\*\* BUILD FAILED|fatal|Undefined symbol|cannot find|was compiled with optimization)" ios-build.log | grep -v "warning:" | tail -120 || true
+            echo "::endgroup::"
+            tail -60 ios-build.log
+            exit 1
+          fi
+          tail -5 ios-build.log
 
       - name: Check App Intents metadata and AppIntents linkage
         run: |
