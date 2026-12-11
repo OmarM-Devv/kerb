@@ -1,0 +1,192 @@
+// Kerb: the narrow slice of Cashew's database that Monzo sync needs.
+//
+// Sync logic talks to [MonzoLedger] only, so it is unit-tested with
+// [InMemoryMonzoLedger]; the app uses CashewMonzoLedger
+// (cashew_monzo_ledger.dart), which writes through Cashew's drift database.
+// The DB schema is not changed: the Monzo id <-> transaction mapping lives in
+// KerbStore (see monzo_state.dart).
+
+class LedgerCategory {
+  const LedgerCategory({required this.pk, required this.income});
+  final String pk;
+  final bool income;
+}
+
+class LedgerTransaction {
+  const LedgerTransaction({
+    required this.pk,
+    required this.name,
+    required this.amount,
+    required this.date,
+    required this.categoryPk,
+    required this.walletPk,
+  });
+
+  final String pk;
+  final String name;
+
+  /// Signed pounds, negative = spending.
+  final double amount;
+  final DateTime date;
+  final String categoryPk;
+  final String walletPk;
+}
+
+abstract class MonzoLedger {
+  /// Returns the pk of the GBP wallet named "Monzo", creating it if missing.
+  /// [knownWalletPk] (from a previous sync) is reused while it still exists,
+  /// so renaming the wallet in the app does not create a second one.
+  Future<String> ensureMonzoWallet({String? knownWalletPk});
+
+  /// Main (non-sub) categories, in display order.
+  Future<List<LedgerCategory>> mainCategories();
+
+  /// Inserts a Monzo-sourced transaction and returns its pk.
+  Future<String> insertTransaction({
+    required String name,
+    required double amount,
+    required DateTime date,
+    required String categoryPk,
+    required String walletPk,
+  });
+
+  /// Updates the amount (and income flag) of an existing transaction.
+  /// Returns false if it no longer exists.
+  Future<bool> updateAmount(String pk, double amount);
+
+  /// Moves an existing transaction into [walletPk]. Returns false if missing.
+  Future<bool> moveToWallet(String pk, String walletPk);
+
+  /// Transactions logged by Apple Pay (Shortcuts) between [start] and [end].
+  Future<List<LedgerTransaction>> applePayTransactionsBetween(
+      DateTime start, DateTime end);
+
+  /// Current categoryFk for each pk that still exists (deleted ones are
+  /// simply absent from the result).
+  Future<Map<String, String>> currentCategories(Iterable<String> pks);
+}
+
+/// In-memory ledger for tests.
+class InMemoryMonzoLedger implements MonzoLedger {
+  InMemoryMonzoLedger({List<LedgerCategory>? categories})
+      : categories = categories ??
+            const [
+              LedgerCategory(pk: "1", income: false),
+              LedgerCategory(pk: "2", income: false),
+              LedgerCategory(pk: "3", income: false),
+              LedgerCategory(pk: "4", income: false),
+              LedgerCategory(pk: "5", income: false),
+              LedgerCategory(pk: "6", income: false),
+              LedgerCategory(pk: "11", income: true),
+            ];
+
+  final List<LedgerCategory> categories;
+  final Map<String, LedgerTransaction> transactions = {};
+
+  /// pks of transactions that came from Apple Pay.
+  final Set<String> applePayPks = {};
+  final Map<String, String> wallets = {};
+  int _next = 1;
+
+  void addApplePay(LedgerTransaction t) {
+    transactions[t.pk] = t;
+    applePayPks.add(t.pk);
+  }
+
+  void setCategory(String pk, String categoryPk) {
+    final LedgerTransaction t = transactions[pk]!;
+    transactions[pk] = LedgerTransaction(
+      pk: t.pk,
+      name: t.name,
+      amount: t.amount,
+      date: t.date,
+      categoryPk: categoryPk,
+      walletPk: t.walletPk,
+    );
+  }
+
+  @override
+  Future<String> ensureMonzoWallet({String? knownWalletPk}) async {
+    if (knownWalletPk != null && wallets.containsKey(knownWalletPk)) {
+      return knownWalletPk;
+    }
+    for (final MapEntry<String, String> w in wallets.entries) {
+      if (w.value == "Monzo") return w.key;
+    }
+    final String pk = "wallet-${_next++}";
+    wallets[pk] = "Monzo";
+    return pk;
+  }
+
+  @override
+  Future<List<LedgerCategory>> mainCategories() async => categories;
+
+  @override
+  Future<String> insertTransaction({
+    required String name,
+    required double amount,
+    required DateTime date,
+    required String categoryPk,
+    required String walletPk,
+  }) async {
+    final String pk = "txn-${_next++}";
+    transactions[pk] = LedgerTransaction(
+      pk: pk,
+      name: name,
+      amount: amount,
+      date: date,
+      categoryPk: categoryPk,
+      walletPk: walletPk,
+    );
+    return pk;
+  }
+
+  @override
+  Future<bool> updateAmount(String pk, double amount) async {
+    final LedgerTransaction? t = transactions[pk];
+    if (t == null) return false;
+    transactions[pk] = LedgerTransaction(
+      pk: t.pk,
+      name: t.name,
+      amount: amount,
+      date: t.date,
+      categoryPk: t.categoryPk,
+      walletPk: t.walletPk,
+    );
+    return true;
+  }
+
+  @override
+  Future<bool> moveToWallet(String pk, String walletPk) async {
+    final LedgerTransaction? t = transactions[pk];
+    if (t == null) return false;
+    transactions[pk] = LedgerTransaction(
+      pk: t.pk,
+      name: t.name,
+      amount: t.amount,
+      date: t.date,
+      categoryPk: t.categoryPk,
+      walletPk: walletPk,
+    );
+    return true;
+  }
+
+  @override
+  Future<List<LedgerTransaction>> applePayTransactionsBetween(
+      DateTime start, DateTime end) async {
+    return transactions.values
+        .where((t) =>
+            applePayPks.contains(t.pk) &&
+            !t.date.isBefore(start) &&
+            !t.date.isAfter(end))
+        .toList();
+  }
+
+  @override
+  Future<Map<String, String>> currentCategories(Iterable<String> pks) async {
+    return {
+      for (final String pk in pks)
+        if (transactions[pk] != null) pk: transactions[pk]!.categoryPk,
+    };
+  }
+}
