@@ -65,6 +65,10 @@ post_install do |installer|
       if config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'].to_f < 13.0
         config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '13.0'
       end
+      # Kerb: firebase_auth's plugin headers #import <Firebase/Firebase.h>,
+      # which recent clang rejects as a non-modular include inside a
+      # framework module when use_frameworks! is on.
+      config.build_settings['CLANG_ALLOW_NON_MODULAR_INCLUDES_IN_FRAMEWORK_MODULES'] = 'YES'
     end
 
     # Kerb: BoringSSL-GRPC 0.0.32 (pulled in by cloud_firestore) passes
