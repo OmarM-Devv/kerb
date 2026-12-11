@@ -1,4 +1,8 @@
-# Kerb build: handover (PAUSED 2026-12-10, Omar switched to another project)
+# Kerb build: handover
+
+**2026-12-11 update:** resumed. All three branches are merged into main; `docs/SHORTCUTS-SETUP.md` plus the Apple Pay, Shortcuts and home-card tests were added (132 tests pass). Remaining: get the iOS job green on main and confirm the release exists.
+
+## Earlier state (paused 2026-12-10)
 
 Nothing is merged into `main` beyond the scaffolding. Each piece of work sits on its own branch, pushed to the fork. To resume, merge the three branches, finish the open items below, then push `main` and watch CI until the IPA release exists.
 
