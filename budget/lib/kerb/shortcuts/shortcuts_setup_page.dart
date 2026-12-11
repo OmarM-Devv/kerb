@@ -1,4 +1,6 @@
-// Kerb: placeholder, replaced by the feature implementation.
+// Kerb: Apple Pay auto-log setup guide. The content is ShortcutsSetupBody.
+import 'package:budget/kerb/shortcuts/apple_pay_app.dart';
+import 'package:budget/kerb/shortcuts/shortcuts_setup_body.dart';
 import 'package:budget/widgets/framework/pageFramework.dart';
 import 'package:flutter/material.dart';
 
@@ -7,10 +9,12 @@ class ShortcutsSetupPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const PageFramework(
+    return PageFramework(
       title: "Apple Pay auto-log",
       dragDownToDismiss: true,
-      listWidgets: [],
+      listWidgets: [
+        ShortcutsSetupBody(runTest: () => kerbApplePayLogger.runTest()),
+      ],
     );
   }
 }

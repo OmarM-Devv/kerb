@@ -1,0 +1,315 @@
+import 'package:budget/kerb/payday/dates.dart';
+import 'package:budget/kerb/payday/kerb_data.dart';
+import 'package:budget/kerb/payday/payday_math.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+DateTime d(int y, int m, int day) => DateTime(y, m, day);
+
+Matcher isDay(int y, int m, int day) => predicate<DateTime>(
+    (t) => t.year == y && t.month == m && t.day == day,
+    "is ${isoDate(DateTime(y, m, day))}");
+
+KerbTxn txn(double amount, DateTime date,
+        {String cat = "1", bool transfer = false, String? id}) =>
+    KerbTxn(
+        id: id ?? "${date.toIso8601String()}$amount",
+        amount: amount,
+        date: date,
+        categoryPk: cat,
+        isTransfer: transfer);
+
+void main() {
+  group('calendar helpers', () {
+    test('daysBetween ignores BST changes and time of day', () {
+      // BST starts 29 Mar 2026 (a 23-hour day) and ends 25 Oct 2026.
+      expect(daysBetween(d(2026, 3, 28), d(2026, 3, 30)), 2);
+      expect(daysBetween(d(2026, 10, 24), d(2026, 10, 26)), 2);
+      expect(daysBetween(DateTime(2026, 3, 29, 23, 59), d(2026, 3, 30)), 1);
+      expect(daysBetween(d(2025, 12, 31), d(2026, 1, 1)), 1);
+    });
+
+    test('addDays lands on midnight of the right date across BST', () {
+      expect(addDays(d(2026, 3, 28), 1), isDay(2026, 3, 29));
+      expect(addDays(d(2026, 3, 28), 2), isDay(2026, 3, 30));
+      expect(addDays(d(2026, 3, 30), 2).hour, 0);
+      expect(addDays(d(2026, 10, 24), 2), isDay(2026, 10, 26));
+      expect(addDays(d(2026, 10, 24), 2).hour, 0);
+    });
+
+    test('bank holiday list only contains weekdays', () {
+      for (final String s in englandWalesBankHolidays) {
+        expect(isWeekend(parseIsoDate(s)!), isFalse, reason: s);
+      }
+      expect(isEnglandWalesBankHoliday(d(2025, 8, 25)), isTrue);
+      expect(isEnglandWalesBankHoliday(d(2026, 12, 28)), isTrue);
+      expect(isEnglandWalesBankHoliday(d(2026, 12, 29)), isFalse);
+    });
+  });
+
+  group('fixed day of month', () {
+    const PaydaySettings on31 = PaydaySettings(
+        rule: PaydayRule.fixedDay, dayOfMonth: 31, skipBankHolidays: false);
+
+    test('31st clamps to 28 Feb in a non-leap year (2027)', () {
+      // 28 Feb 2027 is a Sunday.
+      expect(
+          paydayForMonth(
+              on31.copyWith(weekendToPreviousFriday: false), 2027, 2),
+          isDay(2027, 2, 28));
+      // ...and with the weekend rule, paid Friday 26 Feb.
+      expect(paydayForMonth(on31, 2027, 2), isDay(2027, 2, 26));
+    });
+
+    test('31st clamps to 29 Feb in a leap year (2028)', () {
+      expect(paydayForMonth(on31, 2028, 2), isDay(2028, 2, 29)); // Tuesday
+    });
+
+    test('31st clamps to the 30th in 30-day months', () {
+      expect(paydayForMonth(on31, 2026, 4), isDay(2026, 4, 30)); // Thursday
+      expect(paydayForMonth(on31, 2026, 6), isDay(2026, 6, 30)); // Tuesday
+      expect(paydayForMonth(on31, 2026, 9), isDay(2026, 9, 30)); // Wednesday
+      expect(paydayForMonth(on31, 2026, 7), isDay(2026, 7, 31)); // Friday
+    });
+
+    test('a weekend payday moves to the Friday before (setting on)', () {
+      const PaydaySettings s =
+          PaydaySettings(dayOfMonth: 28, skipBankHolidays: false);
+      // 28 Nov 2026 is a Saturday, 28 Jun 2026 a Sunday.
+      expect(paydayForMonth(s, 2026, 11), isDay(2026, 11, 27));
+      expect(paydayForMonth(s, 2026, 6), isDay(2026, 6, 26));
+      final PaydaySettings off = s.copyWith(weekendToPreviousFriday: false);
+      expect(paydayForMonth(off, 2026, 11), isDay(2026, 11, 28));
+    });
+
+    test('a bank holiday payday moves to the working day before', () {
+      const PaydaySettings s = PaydaySettings(dayOfMonth: 25);
+      // Christmas 2026 is a Friday.
+      expect(paydayForMonth(s, 2026, 12), isDay(2026, 12, 24));
+      // Boxing Day 2025 (Fri) and Christmas (Thu) are both holidays.
+      expect(paydayForMonth(s.copyWith(dayOfMonth: 26), 2025, 12),
+          isDay(2025, 12, 24));
+      expect(
+          paydayForMonth(s.copyWith(skipBankHolidays: false), 2026, 12),
+          isDay(2026, 12, 25));
+    });
+
+    test('a payday shifted into the previous month is found', () {
+      // 1 Aug 2026 is a Saturday: paid Friday 31 Jul.
+      const PaydaySettings s =
+          PaydaySettings(dayOfMonth: 1, skipBankHolidays: false);
+      expect(nextPayday(s, d(2026, 7, 30)), isDay(2026, 7, 31));
+      expect(lastPayday(s, d(2026, 7, 31)), isDay(2026, 7, 31));
+      expect(nextPayday(s, d(2026, 7, 31)), isDay(2026, 9, 1));
+    });
+  });
+
+  group('last working day of the month', () {
+    const PaydaySettings s = PaydaySettings(rule: PaydayRule.lastWorkingDay);
+
+    test('month ending on a Saturday or Sunday', () {
+      expect(paydayForMonth(s, 2026, 2), isDay(2026, 2, 27)); // 28th is Sat
+      expect(paydayForMonth(s, 2026, 10), isDay(2026, 10, 30)); // 31st is Sat
+      expect(paydayForMonth(s, 2027, 1), isDay(2027, 1, 29)); // 31st is Sun
+      expect(paydayForMonth(s, 2026, 3), isDay(2026, 3, 31)); // Tuesday
+    });
+
+    test('Aug 2025: last working day is Fri 29 Aug (25 Aug bank holiday)', () {
+      expect(isEnglandWalesBankHoliday(d(2025, 8, 25)), isTrue);
+      expect(paydayForMonth(s, 2025, 8), isDay(2025, 8, 29));
+    });
+
+    test('Aug 2026 ends on the bank holiday Monday: paid Fri 28 Aug', () {
+      expect(paydayForMonth(s, 2026, 8), isDay(2026, 8, 28));
+      expect(paydayForMonth(s.copyWith(skipBankHolidays: false), 2026, 8),
+          isDay(2026, 8, 31));
+    });
+
+    test('period and days left', () {
+      final DateRange p = currentPayPeriod(s, d(2026, 9, 10));
+      expect(p.start, isDay(2026, 8, 28));
+      expect(p.end, isDay(2026, 9, 30));
+      expect(daysLeftIncludingToday(p, d(2026, 9, 10)), 20);
+    });
+  });
+
+  group('every 4 weeks', () {
+    test('across the year end', () {
+      final PaydaySettings s = PaydaySettings(
+          rule: PaydayRule.fourWeekly, anchorDate: d(2025, 12, 12));
+      final DateRange p = currentPayPeriod(s, d(2025, 12, 31));
+      expect(p.start, isDay(2025, 12, 12));
+      expect(p.end, isDay(2026, 1, 9));
+      expect(daysLeftIncludingToday(p, d(2025, 12, 31)), 9);
+      expect(currentPayPeriod(s, d(2026, 1, 9)).start, isDay(2026, 1, 9));
+      expect(currentPayPeriod(s, d(2026, 1, 9)).end, isDay(2026, 2, 6));
+    });
+
+    test('across BST start (29 Mar 2026) with no drift', () {
+      final PaydaySettings s = PaydaySettings(
+          rule: PaydayRule.fourWeekly, anchorDate: d(2026, 3, 13));
+      final DateRange p = currentPayPeriod(s, d(2026, 3, 29));
+      expect(p.start, isDay(2026, 3, 13));
+      expect(p.end, isDay(2026, 4, 10));
+      expect(p.end.weekday, DateTime.friday);
+      expect(p.end.hour, 0);
+      expect(daysLeftIncludingToday(p, d(2026, 3, 29)), 12);
+      expect(daysLeftIncludingToday(p, DateTime(2026, 3, 29, 23, 30)), 12);
+      expect(daysLeftIncludingToday(p, d(2026, 4, 9)), 1);
+    });
+
+    test('across BST end (25 Oct 2026) with no drift', () {
+      final PaydaySettings s = PaydaySettings(
+          rule: PaydayRule.fourWeekly, anchorDate: d(2026, 10, 9));
+      final DateRange p = currentPayPeriod(s, d(2026, 10, 25));
+      expect(p.start, isDay(2026, 10, 9));
+      expect(p.end, isDay(2026, 11, 6));
+      expect(p.end.weekday, DateTime.friday);
+      expect(daysLeftIncludingToday(p, d(2026, 10, 25)), 12);
+      expect(daysLeftIncludingToday(p, DateTime(2026, 10, 25, 1, 30)), 12);
+    });
+
+    test('two years of paydays stay on Fridays, 28 days apart', () {
+      final PaydaySettings s = PaydaySettings(
+          rule: PaydayRule.fourWeekly,
+          anchorDate: d(2026, 1, 2),
+          skipBankHolidays: false);
+      final List<DateTime> days = upcomingPaydays(s, d(2026, 1, 2), 27);
+      expect(days.first, isDay(2026, 1, 30));
+      DateTime prev = d(2026, 1, 2);
+      for (final DateTime p in days) {
+        expect(p.weekday, DateTime.friday, reason: isoDate(p));
+        expect(daysBetween(prev, p), 28, reason: isoDate(p));
+        expect(p.hour, 0);
+        prev = p;
+      }
+    });
+
+    test('anchor in the future counts backwards', () {
+      final PaydaySettings s = PaydaySettings(
+          rule: PaydayRule.fourWeekly, anchorDate: d(2026, 2, 6));
+      final DateRange p = currentPayPeriod(s, d(2026, 1, 1));
+      expect(p.start, isDay(2025, 12, 12));
+      expect(p.end, isDay(2026, 1, 9));
+    });
+  });
+
+  group('days left', () {
+    const PaydaySettings s = PaydaySettings(dayOfMonth: 28);
+
+    test('on payday itself the new period has started', () {
+      // Fri 28 Nov 2025 is payday. Next: 28 Dec is a Sunday -> Fri 26 Dec,
+      // Boxing Day -> Thu 25 Dec, Christmas -> Wed 24 Dec.
+      final DateRange p = currentPayPeriod(s, d(2025, 11, 28));
+      expect(p.start, isDay(2025, 11, 28));
+      expect(p.end, isDay(2025, 12, 24));
+      expect(daysLeftIncludingToday(p, d(2025, 11, 28)), 26);
+    });
+
+    test('the day before payday has 1 day left', () {
+      final DateRange p = currentPayPeriod(s, d(2025, 11, 27));
+      expect(p.end, isDay(2025, 11, 28));
+      expect(daysLeftIncludingToday(p, DateTime(2025, 11, 27, 22)), 1);
+    });
+  });
+
+  group('safe to spend', () {
+    const PaydaySettings s = PaydaySettings(
+        dayOfMonth: 28, expectedIncome: 1500, setAside: 300);
+    final DateTime now = DateTime(2025, 12, 1, 14, 30); // Mon 1 Dec
+
+    test('with no spending', () {
+      final SafeToSpend r = computeSafeToSpend(s, const [], now);
+      expect(r.daysLeft, 23); // 1 Dec .. 23 Dec, payday Wed 24 Dec
+      expect(r.budget, 1200);
+      expect(r.safeToSpendToday, closeTo(52.17, 0.001)); // 1200 / 23
+      expect(r.isOverspent, isFalse);
+    });
+
+    test('recomputed as he spends; transfers and other periods ignored', () {
+      final SafeToSpend r = computeSafeToSpend(
+        s,
+        [
+          txn(-100, DateTime(2025, 11, 28, 18)),
+          txn(-20, DateTime(2025, 12, 1, 9)), // today
+          txn(-500, DateTime(2025, 11, 29), transfer: true),
+          txn(1500, DateTime(2025, 11, 28, 6)), // salary
+          txn(-999, DateTime(2025, 11, 27)), // previous period
+          txn(-999, DateTime(2025, 12, 24)), // next period
+        ],
+        now,
+      );
+      expect(r.spent, closeTo(120, 0.001));
+      expect(r.spentToday, closeTo(20, 0.001));
+      expect(r.remaining, closeTo(1080, 0.001));
+      expect(r.safeToSpendToday, closeTo(46.95, 0.001)); // 1080 / 23
+      expect(r.dailyAllowanceAtStartOfToday, closeTo(47.82, 0.001));
+      expect(r.leftForToday, closeTo(27.82, 0.001));
+      expect(r.actualIncome, closeTo(1500, 0.001));
+    });
+
+    test('overtime counts only when the toggle is on', () {
+      final PaydaySettings withOt = s.copyWith(expectedOvertime: 230);
+      expect(computeSafeToSpend(withOt, const [], now).budget, 1200);
+      expect(
+          computeSafeToSpend(withOt.copyWith(countOvertime: true), const [], now)
+              .budget,
+          1430);
+    });
+
+    test('actual income above expected is used only with the setting', () {
+      final List<KerbTxn> paid = [txn(1650, DateTime(2025, 11, 28))];
+      expect(computeSafeToSpend(s, paid, now).income, 1500);
+      expect(
+          computeSafeToSpend(
+                  s.copyWith(useActualIncomeIfHigher: true), paid, now)
+              .income,
+          1650);
+      // Lower actual income never reduces the expectation.
+      expect(
+          computeSafeToSpend(s.copyWith(useActualIncomeIfHigher: true),
+                  [txn(900, DateTime(2025, 11, 28))], now)
+              .income,
+          1500);
+    });
+
+    test('overspent shows £0 and how much over', () {
+      final SafeToSpend r = computeSafeToSpend(
+          s, [txn(-1312.50, DateTime(2025, 11, 30))], now);
+      expect(r.isOverspent, isTrue);
+      expect(r.safeToSpendToday, 0);
+      expect(r.overBy, closeTo(112.50, 0.001));
+      expect(r.leftForToday, 0);
+    });
+
+    test('over today but not over the period', () {
+      final SafeToSpend r =
+          computeSafeToSpend(s, [txn(-80, DateTime(2025, 12, 1, 10))], now);
+      expect(r.isOverspent, isFalse);
+      expect(r.leftForToday, lessThan(0)); // allowance 52.17 - 80
+      expect(r.safeToSpendToday, closeTo(48.69, 0.001)); // 1120 / 23
+    });
+  });
+
+  test('settings survive a JSON round trip', () {
+    final PaydaySettings s = PaydaySettings(
+      rule: PaydayRule.fourWeekly,
+      anchorDate: d(2026, 3, 13),
+      expectedIncome: 1834.12,
+      expectedOvertime: 210,
+      countOvertime: true,
+      setAside: 400,
+      useActualIncomeIfHigher: true,
+      weekendToPreviousFriday: false,
+      skipBankHolidays: false,
+    );
+    final PaydaySettings r = PaydaySettings.fromJson(s.toJson());
+    expect(r.rule, PaydayRule.fourWeekly);
+    expect(r.anchorDate, isDay(2026, 3, 13));
+    expect(r.expectedIncome, 1834.12);
+    expect(r.countOvertime, isTrue);
+    expect(r.weekendToPreviousFriday, isFalse);
+    expect(r.skipBankHolidays, isFalse);
+    expect(const PaydaySettings().weekendToPreviousFriday, isTrue);
+    expect(const PaydaySettings().countOvertime, isFalse);
+  });
+}

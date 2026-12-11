@@ -9,6 +9,7 @@
 
 import 'package:budget/kerb/monzo/monzo_app.dart';
 import 'package:flutter/material.dart';
+import 'package:budget/kerb/shortcuts/apple_pay_app.dart';
 
 Future<bool> kerbHandleAppLink(BuildContext? context, Uri uri) async {
   if (uri.scheme != "kerb") return false;
@@ -27,7 +28,11 @@ Future<bool> kerbHandleAppLink(BuildContext? context, Uri uri) async {
   // --- end Monzo ---
 
   // --- Apple Pay / Shortcuts (budgeting feature) ---
-
+  if (route == "applepay") {
+    // Ignored until onboarding is done; never falls through to Cashew.
+    await kerbHandleApplePayLink(uri);
+    return true;
+  }
   // --- end Apple Pay ---
 
   debugPrint("Kerb: unhandled link route '$route'");

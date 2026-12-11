@@ -1,0 +1,348 @@
+// Kerb: payday-to-payday budget maths. Pure Dart, unit-tested directly.
+//
+// The current pay period is [last payday, next payday). On payday itself the
+// new period has started. "Days left" counts today and excludes payday, so on
+// the day before payday there is 1 day left.
+//
+//   safe to spend today = (income for the period
+//                          - money kept aside
+//                          - spent so far this period)
+//                         / days left including today
+//
+// Spending is expenses only (negative amounts that are not transfers).
+
+import 'dart:math' as math;
+
+import 'package:budget/kerb/payday/dates.dart';
+import 'package:budget/kerb/payday/kerb_data.dart';
+
+enum PaydayRule {
+  /// Same date each month (clamped to the month's length).
+  fixedDay,
+
+  /// Last Monday to Friday of the month.
+  lastWorkingDay,
+
+  /// Every 28 days from an anchor payday.
+  fourWeekly,
+}
+
+class PaydaySettings {
+  const PaydaySettings({
+    this.rule = PaydayRule.fixedDay,
+    this.dayOfMonth = 28,
+    this.weekendToPreviousFriday = true,
+    this.skipBankHolidays = true,
+    this.anchorDate,
+    this.expectedIncome = 0,
+    this.expectedOvertime = 0,
+    this.countOvertime = false,
+    this.setAside = 0,
+    this.useActualIncomeIfHigher = false,
+  });
+
+  final PaydayRule rule;
+
+  /// 1 to 31, for [PaydayRule.fixedDay].
+  final int dayOfMonth;
+
+  /// "If payday is a weekend, paid the Friday before" (fixed day and
+  /// 4-weekly). Default on.
+  final bool weekendToPreviousFriday;
+
+  /// Treat England & Wales bank holidays as non-working days: paid the
+  /// working day before.
+  final bool skipBankHolidays;
+
+  /// A known payday, for [PaydayRule.fourWeekly].
+  final DateTime? anchorDate;
+
+  /// Expected base take-home pay per period.
+  final double expectedIncome;
+
+  /// Expected overtime per period (not guaranteed).
+  final double expectedOvertime;
+
+  /// Count [expectedOvertime] in safe-to-spend. Default off.
+  final bool countOvertime;
+
+  /// Money kept aside each period (bills, savings).
+  final double setAside;
+
+  /// When income actually received this period beats the expectation, use it.
+  final bool useActualIncomeIfHigher;
+
+  bool get isValid =>
+      rule != PaydayRule.fourWeekly || anchorDate != null;
+
+  /// Enough to show a budget on the home screen.
+  bool get isConfigured => isValid && expectedIncome > 0;
+
+  double get expectedIncomeForPeriod =>
+      expectedIncome + (countOvertime ? expectedOvertime : 0);
+
+  PaydaySettings copyWith({
+    PaydayRule? rule,
+    int? dayOfMonth,
+    bool? weekendToPreviousFriday,
+    bool? skipBankHolidays,
+    DateTime? anchorDate,
+    double? expectedIncome,
+    double? expectedOvertime,
+    bool? countOvertime,
+    double? setAside,
+    bool? useActualIncomeIfHigher,
+  }) =>
+      PaydaySettings(
+        rule: rule ?? this.rule,
+        dayOfMonth: dayOfMonth ?? this.dayOfMonth,
+        weekendToPreviousFriday:
+            weekendToPreviousFriday ?? this.weekendToPreviousFriday,
+        skipBankHolidays: skipBankHolidays ?? this.skipBankHolidays,
+        anchorDate: anchorDate ?? this.anchorDate,
+        expectedIncome: expectedIncome ?? this.expectedIncome,
+        expectedOvertime: expectedOvertime ?? this.expectedOvertime,
+        countOvertime: countOvertime ?? this.countOvertime,
+        setAside: setAside ?? this.setAside,
+        useActualIncomeIfHigher:
+            useActualIncomeIfHigher ?? this.useActualIncomeIfHigher,
+      );
+
+  Map<String, dynamic> toJson() => {
+        "rule": rule.name,
+        "dayOfMonth": dayOfMonth,
+        "weekendToPreviousFriday": weekendToPreviousFriday,
+        "skipBankHolidays": skipBankHolidays,
+        "anchorDate": anchorDate == null ? null : isoDate(anchorDate!),
+        "expectedIncome": expectedIncome,
+        "expectedOvertime": expectedOvertime,
+        "countOvertime": countOvertime,
+        "setAside": setAside,
+        "useActualIncomeIfHigher": useActualIncomeIfHigher,
+      };
+
+  static PaydaySettings fromJson(Map<String, dynamic> json) {
+    double num0(dynamic v) => v is num ? v.toDouble() : 0;
+    const PaydaySettings d = PaydaySettings();
+    return PaydaySettings(
+      rule: PaydayRule.values.firstWhere((r) => r.name == json["rule"],
+          orElse: () => d.rule),
+      dayOfMonth: json["dayOfMonth"] is int
+          ? (json["dayOfMonth"] as int).clamp(1, 31)
+          : d.dayOfMonth,
+      weekendToPreviousFriday:
+          json["weekendToPreviousFriday"] as bool? ?? d.weekendToPreviousFriday,
+      skipBankHolidays: json["skipBankHolidays"] as bool? ?? d.skipBankHolidays,
+      anchorDate: parseIsoDate(json["anchorDate"] as String?),
+      expectedIncome: num0(json["expectedIncome"]),
+      expectedOvertime: num0(json["expectedOvertime"]),
+      countOvertime: json["countOvertime"] as bool? ?? d.countOvertime,
+      setAside: num0(json["setAside"]),
+      useActualIncomeIfHigher:
+          json["useActualIncomeIfHigher"] as bool? ?? d.useActualIncomeIfHigher,
+    );
+  }
+}
+
+bool _isNonWorkingDay(DateTime d, bool skipBankHolidays) =>
+    isWeekend(d) || (skipBankHolidays && isEnglandWalesBankHoliday(d));
+
+/// The working day before [d] (weekends, and bank holidays when asked, skipped).
+DateTime previousWorkingDay(DateTime d, {bool skipBankHolidays = true}) {
+  DateTime p = addDays(d, -1);
+  while (_isNonWorkingDay(p, skipBankHolidays)) {
+    p = addDays(p, -1);
+  }
+  return p;
+}
+
+/// Applies the weekend / bank holiday rules to a nominal payday.
+DateTime _adjust(DateTime nominal, PaydaySettings s) {
+  final bool weekendMove = s.weekendToPreviousFriday && isWeekend(nominal);
+  final bool holidayMove =
+      s.skipBankHolidays && isEnglandWalesBankHoliday(nominal);
+  if (!weekendMove && !holidayMove) return nominal;
+  return previousWorkingDay(nominal, skipBankHolidays: s.skipBankHolidays);
+}
+
+/// Last Monday-to-Friday of the month (skipping bank holidays when asked).
+DateTime lastWorkingDayOfMonth(int year, int month,
+    {bool skipBankHolidays = true}) {
+  DateTime d = DateTime(year, month, daysInMonth(year, month));
+  while (_isNonWorkingDay(d, skipBankHolidays)) {
+    d = addDays(d, -1);
+  }
+  return d;
+}
+
+/// The payday that belongs to [year]/[month] under a monthly rule.
+DateTime paydayForMonth(PaydaySettings s, int year, int month) {
+  // Normalise month overflow (month 13 -> January next year).
+  final DateTime first = DateTime(year, month, 1);
+  switch (s.rule) {
+    case PaydayRule.lastWorkingDay:
+      return lastWorkingDayOfMonth(first.year, first.month,
+          skipBankHolidays: s.skipBankHolidays);
+    case PaydayRule.fixedDay:
+    case PaydayRule.fourWeekly:
+      final int day =
+          math.min(s.dayOfMonth.clamp(1, 31), daysInMonth(first.year, first.month));
+      return _adjust(DateTime(first.year, first.month, day), s);
+  }
+}
+
+/// Paydays near [today], sorted, with enough margin either side that the
+/// previous and next payday are always included.
+List<DateTime> _paydaysAround(PaydaySettings s, DateTime today) {
+  final List<DateTime> out = [];
+  if (s.rule == PaydayRule.fourWeekly) {
+    final DateTime anchor = dateOnly(s.anchorDate!);
+    final int k = (daysBetween(anchor, today) / 28).floor();
+    for (int j = k - 2; j <= k + 2; j++) {
+      out.add(_adjust(addDays(anchor, 28 * j), s));
+    }
+  } else {
+    for (int offset = -2; offset <= 2; offset++) {
+      out.add(paydayForMonth(s, today.year, today.month + offset));
+    }
+  }
+  out.sort();
+  return out;
+}
+
+/// The latest payday on or before [now]'s date.
+DateTime lastPayday(PaydaySettings s, DateTime now) {
+  final DateTime today = dateOnly(now);
+  return _paydaysAround(s, today)
+      .lastWhere((p) => daysBetween(p, today) >= 0);
+}
+
+/// The first payday strictly after [now]'s date.
+DateTime nextPayday(PaydaySettings s, DateTime now) {
+  final DateTime today = dateOnly(now);
+  return _paydaysAround(s, today).firstWhere((p) => daysBetween(today, p) > 0);
+}
+
+/// [last payday, next payday).
+DateRange currentPayPeriod(PaydaySettings s, DateTime now) =>
+    DateRange(lastPayday(s, now), nextPayday(s, now));
+
+/// The next [count] paydays after [now].
+List<DateTime> upcomingPaydays(PaydaySettings s, DateTime now, int count) {
+  final List<DateTime> out = [];
+  DateTime cursor = dateOnly(now);
+  for (int i = 0; i < count; i++) {
+    cursor = nextPayday(s, cursor);
+    out.add(cursor);
+  }
+  return out;
+}
+
+/// Days left in the period, counting today and not counting payday.
+/// Always at least 1 inside the period.
+int daysLeftIncludingToday(DateRange period, DateTime now) =>
+    math.max(1, daysBetween(now, period.end));
+
+class SafeToSpend {
+  const SafeToSpend({
+    required this.period,
+    required this.today,
+    required this.daysLeft,
+    required this.expectedIncome,
+    required this.actualIncome,
+    required this.income,
+    required this.setAside,
+    required this.spent,
+    required this.spentToday,
+  });
+
+  final DateRange period;
+  final DateTime today;
+
+  /// Including today, excluding payday.
+  final int daysLeft;
+
+  /// Base pay (+ overtime when counted).
+  final double expectedIncome;
+
+  /// Income transactions received so far this period.
+  final double actualIncome;
+
+  /// The income the budget uses.
+  final double income;
+  final double setAside;
+
+  /// Spending so far this period (positive pounds).
+  final double spent;
+
+  /// Spending today (positive pounds), included in [spent].
+  final double spentToday;
+
+  DateTime get nextPayday => period.end;
+
+  /// What can be spent this period in total.
+  double get budget => income - setAside;
+
+  double get remaining => budget - spent;
+
+  bool get isOverspent => _pence(remaining) < 0;
+
+  /// Over the period budget by this much (0 when not overspent).
+  double get overBy => isOverspent ? -remaining : 0;
+
+  /// Safe to spend per day from now to payday, recomputed as he spends.
+  double get safeToSpendToday =>
+      isOverspent ? 0 : _roundDown(remaining / daysLeft);
+
+  /// The daily allowance as it stood at the start of today.
+  double get dailyAllowanceAtStartOfToday {
+    final double remainingAtStart = budget - (spent - spentToday);
+    return remainingAtStart <= 0 ? 0 : _roundDown(remainingAtStart / daysLeft);
+  }
+
+  /// Today's allowance minus what was spent today (negative when over today).
+  double get leftForToday => dailyAllowanceAtStartOfToday - spentToday;
+}
+
+int _pence(double v) => (v * 100).round();
+
+/// Rounds down to the penny, so "safe" never overstates.
+double _roundDown(double v) => (v * 100 + 1e-6).floorToDouble() / 100;
+
+/// Pure safe-to-spend calculation from [txns] (any range covering the period;
+/// transactions outside the period are ignored).
+SafeToSpend computeSafeToSpend(
+    PaydaySettings s, Iterable<KerbTxn> txns, DateTime now) {
+  final DateTime today = dateOnly(now);
+  final DateRange period = currentPayPeriod(s, today);
+  double spent = 0;
+  double spentToday = 0;
+  double actualIncome = 0;
+  for (final KerbTxn t in txns) {
+    if (t.isTransfer) continue;
+    if (!period.contains(t.date)) continue;
+    if (t.amount < 0) {
+      spent += -t.amount;
+      if (isSameDay(t.date.isUtc ? t.date.toLocal() : t.date, today)) {
+        spentToday += -t.amount;
+      }
+    } else {
+      actualIncome += t.amount;
+    }
+  }
+  final double expected = s.expectedIncomeForPeriod;
+  final double income = s.useActualIncomeIfHigher && actualIncome > expected
+      ? actualIncome
+      : expected;
+  return SafeToSpend(
+    period: period,
+    today: today,
+    daysLeft: daysLeftIncludingToday(period, today),
+    expectedIncome: expected,
+    actualIncome: actualIncome,
+    income: income,
+    setAside: s.setAside,
+    spent: spent,
+    spentToday: spentToday,
+  );
+}
