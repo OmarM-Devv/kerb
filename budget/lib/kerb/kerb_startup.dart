@@ -7,6 +7,7 @@
 //   3. re-check category caps and fire 80% / 100% alerts.
 // Every step is isolated: a failure in one never blocks the others or the app.
 
+import 'package:budget/kerb/savings/savings_app.dart';
 import 'package:budget/kerb/food/food_app.dart';
 import 'package:budget/kerb/monzo/monzo_app.dart';
 import 'package:budget/struct/settings.dart';
@@ -42,6 +43,7 @@ Future<void> kerbOnAppOpen() async {
     await _safe("monzo", monzoSyncOnAppOpen);
 
     foodMonitor.changed();
+    _safe("pot totals", savings.refreshPots);
     // --- end 2 ---
 
     // --- 3. Category cap alerts (budgeting feature) ---

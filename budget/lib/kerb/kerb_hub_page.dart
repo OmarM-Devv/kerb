@@ -2,6 +2,7 @@
 // Opened from Settings > "Kerb". Each feature owns its own page.
 
 import 'package:budget/kerb/food/food_card.dart';
+import 'package:budget/kerb/savings/savings_page.dart';
 import 'package:budget/kerb/kerb_startup.dart';
 import 'package:budget/kerb/review/review_page.dart';
 import 'package:budget/kerb/home/kerb_home_summary.dart';
@@ -62,6 +63,7 @@ class _HubState extends State<KerbHubPage> {
       dragDownToDismiss: !widget.dashboard,
       listWidgets: [
         if (widget.dashboard) const FoodCard(),
+        const SavingsCard(),
         if (widget.dashboard) const KerbHomeSummary(),
         const SettingsContainerOpenPage(
             openPage: ReviewPage(),

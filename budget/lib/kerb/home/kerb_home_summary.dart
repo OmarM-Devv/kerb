@@ -6,6 +6,7 @@
 // wrapper connects it to the database and Cashew's navigation.
 
 import 'package:budget/functions.dart';
+import 'package:budget/kerb/savings/savings_app.dart';
 import 'package:budget/kerb/caps/caps_page.dart';
 import 'package:budget/kerb/home/kerb_home_summary_view.dart';
 import 'package:budget/kerb/payday/db_sources.dart';
@@ -17,11 +18,17 @@ class KerbHomeSummary extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return KerbHomeSummaryView(
-      txns: const DbKerbSources(),
-      categories: const DbKerbSources(),
-      onOpenPayday: () => pushRoute(context, const PaydaySettingsPage()),
-      onOpenCaps: () => pushRoute(context, const CapsPage()),
-    );
+    return ListenableBuilder(
+        listenable: savings,
+        builder: (context, _) {
+          if (!savings.loaded) return const SizedBox.shrink();
+          return KerbHomeSummaryView(
+            heldPence: savings.forecast?.extraHeld ?? 0,
+            txns: const DbKerbSources(),
+            categories: const DbKerbSources(),
+            onOpenPayday: () => pushRoute(context, const PaydaySettingsPage()),
+            onOpenCaps: () => pushRoute(context, const CapsPage()),
+          );
+        });
   }
 }

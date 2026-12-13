@@ -224,8 +224,7 @@ class _PaydaySettingsBodyState extends State<PaydaySettingsBody> {
           key: const ValueKey("setAside"),
           controller: _setAside,
           label: "Money to keep aside (optional)",
-          helper: "Bills and savings you set aside each period. "
-              "Not counted as safe to spend.",
+          helper: "Extra reserve each period. Leave out bills, caps and savings already included in your payday plan.",
           onChanged: (v) => _update(_s.copyWith(setAside: v)),
         ),
         _section("Preview"),
@@ -282,6 +281,7 @@ class _Preview extends StatelessWidget {
         Text("Then: ${next.skip(1).map(formatShortDate).join(", ")}",
             style: text.bodyMedium),
         const SizedBox(height: 6),
+        const Text("Before planned savings and outstanding bills"),
         Text("Spendable each period: ${formatGbp(budget < 0 ? 0 : budget)}",
             style: text.bodyMedium?.copyWith(fontWeight: FontWeight.bold)),
       ],

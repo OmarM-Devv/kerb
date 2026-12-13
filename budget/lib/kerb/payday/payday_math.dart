@@ -312,7 +312,7 @@ double _roundDown(double v) => (v * 100 + 1e-6).floorToDouble() / 100;
 /// Pure safe-to-spend calculation from [txns] (any range covering the period;
 /// transactions outside the period are ignored).
 SafeToSpend computeSafeToSpend(
-    PaydaySettings s, Iterable<KerbTxn> txns, DateTime now) {
+    PaydaySettings s, Iterable<KerbTxn> txns, DateTime now,{int heldPence=0}) {
   final DateTime today = dateOnly(now);
   final DateRange period = currentPayPeriod(s, today);
   double spent = 0;
@@ -341,7 +341,7 @@ SafeToSpend computeSafeToSpend(
     expectedIncome: expected,
     actualIncome: actualIncome,
     income: income,
-    setAside: s.setAside,
+    setAside: s.setAside+heldPence/100,
     spent: spent,
     spentToday: spentToday,
   );

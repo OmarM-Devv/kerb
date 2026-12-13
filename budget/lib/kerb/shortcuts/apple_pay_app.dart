@@ -4,6 +4,8 @@
 import 'package:budget/database/tables.dart';
 import 'package:budget/kerb/caps/cap_alerts_app.dart';
 import 'package:budget/kerb/dedupe/dedupe.dart';
+import 'package:budget/kerb/food/food_app.dart';
+import 'package:budget/kerb/savings/savings_app.dart';
 import 'package:budget/kerb/payday/db_sources.dart';
 import 'package:budget/kerb/payday/kerb_data.dart';
 import 'package:budget/kerb/shortcuts/apple_pay_channel.dart';
@@ -118,6 +120,15 @@ ApplePayLogger get kerbApplePayLogger => _logger ??= ApplePayLogger(
       feedback: _snackbar,
     );
 
+// A queued tap can be the first app activity after payday. Ensure its
+// snackbar has the new cycle's savings reserve before calculating the day.
+Future<void> _prepareAllowance() async {
+  final plan=savings.forecast;
+  if(!savings.loaded || (plan!=null && !plan.period.contains(DateTime.now()))) {
+    await foodMonitor.refresh();
+  }
+}
+
 /// kerb://applepay?merchant=..&amount=..&card=.. (Shortcuts "Open URLs").
 /// Links arrive before Cashew's onboarding check, so ignore them until
 /// onboarding is done.
@@ -126,6 +137,7 @@ Future<void> kerbHandleApplePayLink(Uri uri) async {
     debugPrint("Kerb Apple Pay: link ignored, not onboarded");
     return;
   }
+  await _prepareAllowance();
   await kerbApplePayLogger.logParsed(applePayEventFromUri(uri, DateTime.now()));
 }
 
@@ -134,5 +146,6 @@ Future<void> kerbHandleApplePayLink(Uri uri) async {
 Future<void> kerbDrainApplePayQueue() async {
   final List<Map<dynamic, dynamic>> items = await drainPendingApplePay();
   if (items.isEmpty) return;
+  await _prepareAllowance();
   await kerbApplePayLogger.logQueue(items);
 }

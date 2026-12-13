@@ -1,0 +1,213 @@
+import 'package:budget/kerb/caps/caps_math.dart';
+import 'package:budget/kerb/food/food.dart';
+import 'package:budget/kerb/home/home_summary_math.dart';
+import 'package:budget/kerb/kerb_store.dart';
+import 'package:budget/kerb/payday/dates.dart';
+import 'package:budget/kerb/payday/kerb_data.dart';
+import 'package:budget/kerb/payday/money.dart';
+import 'package:budget/kerb/payday/payday_math.dart';
+import 'package:budget/kerb/payday/payday_store.dart';
+import 'package:budget/kerb/payday/payday_service.dart';
+import 'package:budget/kerb/savings/reserve.dart';
+import 'package:budget/kerb/savings/savings_math.dart';
+import 'package:budget/kerb/setup/targets.dart';
+import 'package:budget/kerb/review/review.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'monzo/fake_monzo.dart';
+
+void main() {
+  final now = DateTime(2025, 2, 1, 12);
+  const pay = PaydaySettings(
+      dayOfMonth: 1,
+      weekendToPreviousFriday: false,
+      skipBankHolidays: false,
+      expectedIncome: 1600,
+      expectedOvertime: 90,
+      setAside: 50);
+  const caps = [
+    CategoryCap(categoryPk: 'shop', limit: 70, period: CapPeriod.weekly),
+    CategoryCap(categoryPk: 'other', limit: 50),
+    CategoryCap(categoryPk: 'transit', limit: 80, period: CapPeriod.payPeriod)
+  ];
+  final rules = FoodRules({'fake lunch'});
+  final rows = [
+    for (int i = 0; i < 3; i++)
+      Entry(DateTime(2024, 11 + i, 5), 'Fake Stream', 'Bills', -800,
+          source: 'bills'),
+    Entry(DateTime(2025, 1, 4), 'Fake Rent', 'Bills', -60000, categoryId: '6'),
+    Entry(DateTime(2025, 1, 31, 23, 59), 'Fake Lunch', 'Other', -890),
+    Entry(DateTime(2025, 1, 2), 'Fake Pay', 'Pay', 100000),
+  ];
+  Forecast forecast(List<Entry> data) =>
+      Forecast(pay, caps, 2500, data, rules, now, {});
+
+  test(
+      'reserve bills and each recurring charge once, apply weekly and cycle caps',
+      () {
+    final f = forecast(rows);
+    final plan = f.current;
+    expect(plan.period.lengthInDays, 28);
+    expect(plan.food, 10000);
+    expect(plan.caps, 41000);
+    expect(plan.bills, 60000);
+    expect(plan.subscriptions, 800);
+    expect(plan.savings, 43200);
+    expect(f.unpaid, 60800);
+    expect(plan.income, 160000);
+    expect(paydayMessage(plan, formatGbpCompact), contains('£432'));
+    expect(PayPlan.fromJson(plan.toJson()).toJson(), plan.toJson());
+    expect(f.upcoming(4).first.food, 11072);
+    expect(f.upcoming(4).last.period.start, DateTime(2025, 6, 1));
+    expect(reminderTime(plan.period.start), DateTime(2025, 2, 1, 9));
+  });
+
+  test('new payday releases the old reserve only as bills are paid', () {
+    final f = forecast([
+      ...rows,
+      Entry(now, 'Fake Rent', 'Bills', -60000, source: 'bills'),
+      Entry(now, 'Fake Stream', 'Bills', -800, source: 'bills')
+    ]);
+    expect(f.unpaid, 0);
+    expect(f.current.savings, 43200);
+    final safe = computeSafeToSpend(
+        pay, [KerbTxn(id: 'a', amount: -608, date: now, categoryPk: '6')], now,
+        heldPence: f.extraHeld);
+    expect(safe.budget, 1118);
+    expect(safe.remaining, 510);
+    expect(safe.safeToSpendToday, 18.21);
+  });
+
+  test(
+      'shortfall never recommends moving money and stale subscriptions drop out',
+      () {
+    final f = forecast([
+      Entry(DateTime(2025, 1, 3), 'Fake', 'Bills', -250000, source: 'bills'),
+      for (int m = 5; m < 8; m++)
+        Entry(DateTime(2024, m, 5), 'Fake Old', 'Subscriptions', -500)
+    ]);
+    expect(f.subscriptions, 0);
+    expect(f.current.savings, 0);
+    expect(paydayMessage(f.current, formatGbpCompact), isNot(contains('Move')));
+  });
+
+  test('four-weekly and adjusted paydays use actual days and opted-in overtime',
+      () {
+    final s = pay.copyWith(
+        rule: PaydayRule.fourWeekly,
+        anchorDate: DateTime(2025, 2, 1),
+        countOvertime: true);
+    final f = Forecast(s, [], 2500, [], rules, now, {});
+    expect(f.current.savings, 154000);
+    expect(f.upcoming(1).single.period.start, DateTime(2025, 3, 1));
+    final holiday = Forecast(
+        pay.copyWith(
+            dayOfMonth: 28,
+            weekendToPreviousFriday: true,
+            skipBankHolidays: true),
+        [],
+        2500,
+        [],
+        rules,
+        DateTime(2025, 12, 8),
+        {});
+    expect(holiday.upcoming(1).first.period.start, DateTime(2025, 12, 24));
+  });
+
+  test(
+      'report excludes new payday, ranks three avoidable merchants and respects needs',
+      () {
+    final r = Forecast(
+        pay,
+        [],
+        2500,
+        [
+          ...rows,
+          Entry(now, 'Fake Lunch', 'Other', -5000),
+          for (final (name, cost) in [
+            ('Gifts', 2100),
+            ('Fun', 3300),
+            ('Greggs', 1000),
+            ('Just Eat', 5000)
+          ])
+            Entry(DateTime(2025, 1, 5), name, 'Other', -cost)
+        ],
+        rules,
+        now,
+        {'gifts': 'want', 'fun': 'waste', 'just eat': 'need'}).report;
+    expect(r.leaks.map((m) => m.name), ['Fun', 'Gifts', 'Greggs']);
+    expect(r.food, 6890);
+    expect(r.target, 11072);
+    expect(r.kept, 26910);
+    expect(r.period.end, DateTime(2025, 2, 1));
+    expect(forecast([]).report.hasData, isFalse);
+  });
+
+  test(
+      'active pots plus manual amount and deadline round trip, clamp the goal bar',
+      () async {
+    final rig = MonzoTestRig();
+    await rig.fake.connect(rig.secrets);
+    await rig.sync.run();
+    final pots = await rig.service().pots();
+    expect(pots, hasLength(1));
+    final targets = Targets.fromJson(
+        Targets(goal: 30000, other: 5000, by: DateTime(2026, 2, 1)).toJson());
+    final progress = GoalProgress(
+        target: targets.goal,
+        other: targets.other,
+        by: targets.by,
+        pots: pots.fold<int>(0, (n, p) => n + p.balancePence));
+    expect(progress.by, DateTime(2026, 2, 1));
+    expect(progress.fraction, 0.5);
+    expect(progress.left, 15000);
+    expect(const GoalProgress(target: 100, other: 200).fraction, 1);
+    expect(const GoalProgress(target: null, other: 0).fraction, 0);
+    expect(rig.fake.requestsTo('/pots').single.method, 'GET');
+  });
+
+  test('home and Apple Pay use the same reserve and never reuse a stale cycle',
+      () async {
+    final f = forecast(rows);
+    final store = InMemoryKerbStore();
+    await PaydayStore(store).save(pay);
+    await store.setJson(reserveKey, {
+      'start': f.period.key,
+      'end': isoDate(f.period.end),
+      'held': f.extraHeld
+    });
+    final home = computeHomeSummary(
+        payday: pay,
+        caps: caps,
+        txns: [],
+        categoryNames: {},
+        now: now,
+        heldPence: f.extraHeld);
+    final shortcut =
+        await loadSafeToSpend(store: store, txns: InMemoryKerbData(), now: now);
+    expect(home.budget!.safeToSpendToday, 18.21);
+    expect(shortcut!.safeToSpendToday, 18.21);
+    expect(await readReserve(store, f.upcoming(1).single.period), 0);
+  });
+  test('first setup on payday, no duplicates, date changes and old breakdowns',
+      () {
+    final f = forecast(rows);
+    final first = ReminderSchedule(f, now, {});
+    expect(first.immediate!.savings, 43200);
+    expect(first.future, hasLength(4));
+    final resumed = ReminderSchedule(f, now, first.records);
+    expect(resumed.immediate, isNull);
+    expect(resumed.records, first.records);
+    final removed = ReminderSchedule(null, now, resumed.records);
+    expect(removed.cancel, hasLength(4));
+    expect(removed.records.keys, [f.period.key]);
+    final early = ReminderSchedule(f, DateTime(2025, 2, 1, 8), {});
+    expect(early.immediate, isNull);
+    expect(early.future, hasLength(5));
+    expect(
+        ReminderSchedule(null, DateTime(2025, 2, 1, 8), early.records).cancel,
+        hasLength(5));
+    final after = ReminderSchedule(f, DateTime(2025, 2, 2), first.records);
+    expect(after.immediate, isNull);
+    expect(PayPlan.fromJson(after.records[f.period.key]).savings, 43200);
+  });
+}
