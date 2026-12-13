@@ -192,6 +192,22 @@ class MonzoSync {
     return result;
   }
 
+  /// Local CSV and API imports share identity, category learning and Apple Pay
+  /// reconciliation. A statement must never advance the online sync cursor.
+  Future<MonzoSyncResult> importStatement(List<MonzoTransaction> rows) async {
+    final state = await MonzoSyncState.load(store);
+    state.walletPk = await ledger.ensureMonzoWallet(knownWalletPk:state.walletPk);
+    final result = MonzoSyncResult()..fetched=rows.length;
+    result.learned = await learnCorrections();
+    final ctx = _Context(accountId:'',ownAccounts:{},ownUserId:null,
+      walletPk:state.walletPk!,categories:await ledger.mainCategories(),
+      state:state,result:result,statement:true);
+    for(int i=0;i<rows.length;i+=100){
+      await _processPage(rows.skip(i).take(100).toList(),ctx);
+    }
+    return result;
+  }
+
   Future<void> _recheckPending(
       _Context ctx, DateTime windowStart, DateTime floor) async {
     final MonzoImportMap map = await MonzoImportMap.load(store);
@@ -253,13 +269,21 @@ class MonzoSync {
       return;
     }
     final DateTime? last = ctx.state.lastTransactionAt;
-    if (last == null || t.created.isAfter(last)) {
+    if (!ctx.statement && (last == null || t.created.isAfter(last))) {
       ctx.state.lastTransactionAt = t.created;
     }
 
     final MonzoImportRecord? known = map.records[t.id];
     if (known != null) {
       if (known.deleted) return;
+      known.sourceCategory ??= t.category;
+      if (ctx.statement) {
+        r.skipped++;
+        return;
+      }
+      known.sourceCategory = t.category ?? known.sourceCategory;
+      known.created = t.created;
+      known.merchant = t.title;
       if (known.pence != t.amountPence) {
         final bool ok = await ledger.updateAmount(known.pk, t.amount);
         if (ok) {
@@ -309,6 +333,7 @@ class MonzoSync {
         pence: t.amountPence,
         created: t.created,
         merchant: t.title,
+        sourceCategory: t.category,
         settled: t.isSettled,
         linkedApplePay: true,
       );
@@ -331,6 +356,7 @@ class MonzoSync {
       pence: t.amountPence,
       created: t.created,
       merchant: t.title,
+      sourceCategory: t.category,
       settled: t.isSettled,
     );
     linkedPks.add(pk);
@@ -428,6 +454,7 @@ class _Context {
     required this.categories,
     required this.state,
     required this.result,
+    this.statement=false,
   });
 
   final String accountId;
@@ -436,5 +463,6 @@ class _Context {
   final String walletPk;
   final List<LedgerCategory> categories;
   final MonzoSyncState state;
+  final bool statement;
   final MonzoSyncResult result;
 }

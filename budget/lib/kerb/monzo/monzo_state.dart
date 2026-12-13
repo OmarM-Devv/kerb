@@ -91,6 +91,7 @@ class MonzoImportRecord {
     required this.pence,
     required this.created,
     required this.merchant,
+    this.sourceCategory,
     this.settled = false,
     this.linkedApplePay = false,
     this.claimedByApplePay = false,
@@ -106,6 +107,7 @@ class MonzoImportRecord {
   int pence;
   DateTime created;
   String merchant;
+  String? sourceCategory;
   bool settled;
 
   /// Linked to an Apple Pay transaction that was already in the app.
@@ -123,6 +125,7 @@ class MonzoImportRecord {
         "p": pence,
         "t": created.toUtc().toIso8601String(),
         "m": merchant,
+        if(sourceCategory!=null) "source":sourceCategory,
         if (settled) "s": 1,
         if (linkedApplePay) "l": 1,
         if (claimedByApplePay) "a": 1,
@@ -138,6 +141,7 @@ class MonzoImportRecord {
       categoryPk: j["c"] as String? ?? "",
       pence: (j["p"] as num?)?.toInt() ?? 0,
       created: t,
+      sourceCategory:j["source"] as String?,
       merchant: j["m"] as String? ?? "",
       settled: j["s"] == 1,
       linkedApplePay: j["l"] == 1,
