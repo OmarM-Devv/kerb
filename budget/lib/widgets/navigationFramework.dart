@@ -20,8 +20,10 @@ import 'package:budget/pages/editWalletsPage.dart';
 import 'package:budget/pages/homePage/homePage.dart';
 import 'package:budget/pages/notificationsPage.dart';
 import 'package:budget/pages/objectivesListPage.dart';
-import 'package:budget/pages/onBoardingPage.dart';
-import 'package:budget/pages/premiumPage.dart';
+// Kerb: dashboard and local onboarding.
+import 'package:budget/kerb/setup/welcome.dart';
+import 'package:budget/kerb/setup/targets.dart';
+import 'package:budget/kerb/kerb_hub_page.dart';
 import 'package:budget/pages/settingsPage.dart';
 import 'package:budget/pages/subscriptionsPage.dart';
 import 'package:budget/pages/transactionsListPage.dart';
@@ -52,11 +54,9 @@ import 'package:budget/widgets/openContainerNavigation.dart';
 import 'package:budget/widgets/openPopup.dart';
 import 'package:budget/widgets/openSnackbar.dart';
 import 'package:budget/widgets/outlinedButtonStacked.dart';
-import 'package:budget/widgets/ratingPopup.dart';
 import 'package:budget/widgets/selectAmount.dart';
 import 'package:budget/widgets/selectChips.dart';
 import 'package:budget/widgets/selectedTransactionsAppBar.dart';
-import 'package:budget/widgets/showChangelog.dart';
 import 'package:budget/struct/initializeNotifications.dart';
 import 'package:budget/widgets/globalLoadingProgress.dart';
 import 'package:budget/widgets/globalSnackbar.dart';
@@ -113,7 +113,7 @@ class InitialPageRouteNavigator extends StatelessWidget {
             }
           },
           child: appStateSettings["hasOnboarded"] != true
-              ? OnBoardingPage(key: ValueKey("Onboarding"))
+              ? const KerbWelcome(key: ValueKey("Onboarding"))
               : PageNavigationFrameworkSafeArea(
                   child: PageNavigationFramework(
                     key: pageNavigationFrameworkKey,
@@ -288,7 +288,6 @@ GlobalKey<ObjectivesListPageState> objectivesListPageStateKey = GlobalKey();
 GlobalKey<UpcomingOverdueTransactionsState>
     upcomingOverdueTransactionsStateKey = GlobalKey();
 GlobalKey<CreditDebtTransactionsState> creditDebtTransactionsKey = GlobalKey();
-GlobalKey<ProductsState> purchasesStateKey = GlobalKey();
 GlobalKey<AccountsPageState> accountsPageStateKey = GlobalKey();
 GlobalKey<GoogleAccountLoginButtonState> settingsGoogleAccountLoginButtonKey =
     GlobalKey();
@@ -304,6 +303,8 @@ bool runningCloudFunctions = false;
 bool errorSigningInDuringCloud = false;
 Future<bool> runAllCloudFunctions(BuildContext context,
     {bool forceSignIn = false}) async {
+  // Kerb: keep Google sign-in, email scanning and Drive dormant.
+  if (!showLegacyTools) return false;
   print("Running All Cloud Functions");
   runningCloudFunctions = true;
   errorSigningInDuringCloud = false;
@@ -354,7 +355,7 @@ Future<bool> runAllCloudFunctions(BuildContext context,
 
 class PageNavigationFrameworkState extends State<PageNavigationFramework> {
   final List<Widget> pages = [
-    HomePage(key: homePageStateKey), // 0
+    const KerbHubPage(dashboard: true), // Kerb: tab zero
     TransactionsListPage(key: transactionsListPageStateKey), //1
     BudgetsListPage(key: budgetsListPageStateKey, enableBackButton: false), //2
     MoreActionsPage(key: settingsPageStateKey), //3
@@ -379,13 +380,7 @@ class PageNavigationFrameworkState extends State<PageNavigationFramework> {
     CreditDebtTransactions(key: creditDebtTransactionsKey, isCredit: null), //17
   ];
 
-  late int currentPage = widget.widthSideNavigationBar <= 0
-      ? (int.tryParse(navBarIconsData[appStateSettings["customNavBarShortcut0"]]
-                  ?.navigationIndexedStackIndex
-                  .toString() ??
-              "") ??
-          0)
-      : 0;
+  int currentPage = 0; // Kerb: always start on the dashboard.
   int previousPage = 0;
 
   void changePage(int page, {bool switchNavbar = true}) {
@@ -418,31 +413,12 @@ class PageNavigationFrameworkState extends State<PageNavigationFramework> {
 
       await initializeNotificationsPlatform();
 
-      bool isChangelogShown = showChangelog(context);
-      bool isRatingPopupShown = false;
-      if (isChangelogShown == false) {
-        isRatingPopupShown = openRatingPopupCheck(context);
-      }
-
       await setDailyNotifications(context);
       await initializeDefaultDatabase();
       runNotificationPayLoads(context);
       runQuickActionsPayLoads(context);
       initializeLocalizedMonthNames();
-      initializeStoreAndPurchases(
-          context: context, popRouteWithPurchase: false);
-
-      if (entireAppLoaded == false) {
-        await runAllCloudFunctions(context);
-      }
-
-      // Do this after cloud functions attempt (i.e. if user is not signed in we can show it)
-      if (isRatingPopupShown == false && isChangelogShown == false) {
-        openBackupReminderPopupCheck(context);
-      }
-
-      // Mark subscriptions as paid AFTER syncing with cloud
-      // Maybe another device already marked them as paid
+      // Kerb: skip store, upstream popups and cloud login.
       await markSubscriptionsAsPaid(context);
       await markUpcomingAsPaid();
 
@@ -792,6 +768,7 @@ class AddMoreThingsPopup extends StatelessWidget {
             );
           },
         ),
+        if (showLegacyTools)
         AddThing(
           iconData: navBarIconsData["loans"]!.iconData,
           title: navBarIconsData["loans"]!.label.tr(),
@@ -853,6 +830,7 @@ class AddMoreThingsPopup extends StatelessWidget {
             },
           ),
         ),
+        if (showLegacyTools)
         AddThing(
           iconData: navBarIconsData["goals"]!.iconData,
           title: "goal".tr(),

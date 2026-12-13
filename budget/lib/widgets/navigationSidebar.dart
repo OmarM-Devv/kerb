@@ -269,19 +269,11 @@ class NavigationSidebarState extends State<NavigationSidebar> {
                                 currentPageIndex: selectedIndex,
                               ),
                               NavigationSidebarButtonWithNavBarIconData(
-                                navBarIconDataKey: "goals",
-                                currentPageIndex: selectedIndex,
-                              ),
-                              NavigationSidebarButtonWithNavBarIconData(
                                 navBarIconDataKey: "subscriptions",
                                 currentPageIndex: selectedIndex,
                               ),
                               NavigationSidebarButtonWithNavBarIconData(
                                 navBarIconDataKey: "scheduled",
-                                currentPageIndex: selectedIndex,
-                              ),
-                              NavigationSidebarButtonWithNavBarIconData(
-                                navBarIconDataKey: "loans",
                                 currentPageIndex: selectedIndex,
                               ),
                               // if (notificationsGlobalEnabled)
@@ -303,10 +295,7 @@ class NavigationSidebarState extends State<NavigationSidebar> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               SizedBox(height: 40),
-                              GoogleAccountLoginButton(
-                                navigationSidebarButton: true,
-                                isButtonSelected: selectedIndex == 8,
-                              ),
+                              // Kerb: local navigation only.
                               NavigationSidebarButtonWithNavBarIconData(
                                 navBarIconDataKey: "settings",
                                 currentPageIndex: selectedIndex,
@@ -315,7 +304,6 @@ class NavigationSidebarState extends State<NavigationSidebar> {
                                 navBarIconDataKey: "about",
                                 currentPageIndex: selectedIndex,
                               ),
-                              SyncButton(),
                               SizedBox(height: 10),
                               SizedBox(
                                   height:

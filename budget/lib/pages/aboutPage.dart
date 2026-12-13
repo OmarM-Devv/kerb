@@ -50,6 +50,8 @@ class AboutPageState extends State<AboutPage> {
       spacing: 10,
       runSpacing: 10,
       children: [
+        // Kerb: retain the upstream credit and licence.
+        const Text("Kerb is based on Cashew by James Kokoska (GPL-3.0)", textAlign: TextAlign.center),
         Image(
           image: AssetImage("assets/icon/icon-small.png"),
           height: 70,
@@ -879,26 +881,6 @@ class AboutLinks extends StatelessWidget {
                   ? Icons.rate_review_outlined
                   : Icons.rate_review_rounded,
               text: "feedback".tr(),
-            ),
-            const HorizontalBreak(padding: EdgeInsetsDirectional.zero),
-            _buildTappable(
-              context: context,
-              isExternalLink: false,
-              onTap: () => showChangelogForce(context),
-              icon: appStateSettings["outlinedIcons"]
-                  ? Icons.list_alt_outlined
-                  : Icons.list_alt_rounded,
-              text: "changelog".tr(),
-            ),
-            const HorizontalBreak(padding: EdgeInsetsDirectional.zero),
-            _buildTappable(
-              context: context,
-              isExternalLink: false,
-              onTap: () => openOnBoarding(context),
-              icon: appStateSettings["outlinedIcons"]
-                  ? Icons.door_front_door_outlined
-                  : Icons.door_front_door_rounded,
-              text: "view-app-intro".tr(),
             ),
             const HorizontalBreak(padding: EdgeInsetsDirectional.zero),
             _buildTappable(
