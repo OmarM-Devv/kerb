@@ -9,15 +9,21 @@ import 'package:budget/struct/settings.dart';
 import 'package:flutter/material.dart';
 
 class KerbWelcome extends StatefulWidget {
-  const KerbWelcome({super.key, this.edit = false});
-  final bool edit;
+  const KerbWelcome({super.key, this.edit = false, this.goalOnly = false});
+  final bool edit, goalOnly;
   @override
   State<KerbWelcome> createState() => _WelcomeState();
 }
 
 class _WelcomeState extends State<KerbWelcome> {
-  late int step = widget.edit ? 3 : 0;
+  late int step = widget.goalOnly
+      ? 4
+      : widget.edit
+          ? 3
+          : 0;
   final food = TextEditingController();
+  final other = TextEditingController();
+  DateTime? by;
   final goal = TextEditingController();
   int day = DateTime.sunday;
   bool busy = true;
@@ -35,6 +41,9 @@ class _WelcomeState extends State<KerbWelcome> {
       final targets =
           Targets.fromJson(await KerbStore.instance.getJson(Targets.key));
       if (!mounted) return;
+      by = targets.by;
+      if (targets.other > 0)
+        other.text = (targets.other / 100).toStringAsFixed(2);
       day = targets.day;
       food.text = (targets.food / 100).toStringAsFixed(2);
       if (targets.goal != null) {
@@ -52,13 +61,17 @@ class _WelcomeState extends State<KerbWelcome> {
   @override
   void dispose() {
     food.dispose();
+    other.dispose();
     goal.dispose();
     super.dispose();
   }
 
   Future<void> next({bool skip = false}) async {
     if (busy || error != null && step == 0) return;
-    if (step >= 3 && targetPence(food.text) == null ||
+    if (step == 4 &&
+            other.text.trim().isNotEmpty &&
+            targetPence(other.text) == null ||
+        step >= 3 && targetPence(food.text) == null ||
         step == 4 &&
             goal.text.trim().isNotEmpty &&
             (targetPence(goal.text) ?? 0) == 0) {
@@ -88,6 +101,8 @@ class _WelcomeState extends State<KerbWelcome> {
       await store.setJson(
           Targets.key,
           Targets(
+                  other: targetPence(other.text) ?? 0,
+                  by: goal.text.trim().isEmpty ? null : by,
                   day: day,
                   food: targetPence(food.text)!,
                   goal: targetPence(goal.text))
@@ -119,7 +134,7 @@ class _WelcomeState extends State<KerbWelcome> {
     return Scaffold(
         appBar: AppBar(
             title: const Text('Kerb'),
-            leading: step > (widget.edit ? 3 : 0)
+            leading: !widget.goalOnly && step > (widget.edit ? 3 : 0)
                 ? BackButton(
                     onPressed: busy
                         ? () {}
@@ -175,6 +190,40 @@ class _WelcomeState extends State<KerbWelcome> {
                     border: const OutlineInputBorder(),
                     prefixText: '£ ',
                     labelText: step == 3 ? 'Weekly limit' : 'Goal (optional)')),
+          if (step == 4) ...[
+            Wrap(children: [
+              TextButton.icon(
+                  icon: const Icon(Icons.calendar_month),
+                  label: Text(by == null
+                      ? 'Add a target date (optional)'
+                      : MaterialLocalizations.of(context)
+                          .formatMediumDate(by!)),
+                  onPressed: () async {
+                    final now = DateTime.now();
+                    final picked = await showDatePicker(
+                        context: context,
+                        firstDate: DateUtils.dateOnly(now),
+                        lastDate: DateTime(now.year + 75, 12, 31),
+                        initialDate: by != null && by!.isAfter(now) ? by : now);
+                    if (mounted && picked != null) setState(() => by = picked);
+                  }),
+              if (by != null)
+                TextButton(
+                    onPressed: () => setState(() => by = null),
+                    child: const Text('Clear date')),
+            ]),
+            TextField(
+                controller: other,
+                enabled: !busy,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                    labelText: 'Other savings',
+                    prefixText: '£ ',
+                    border: OutlineInputBorder())),
+            const Text(
+                'Mark money saved outside Monzo pots here. Enter the current total. Kerb adds active pots automatically.'),
+          ],
           if (step == 3)
             DropdownButtonFormField<int>(
                 value: day,

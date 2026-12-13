@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:budget/kerb/savings/savings_app.dart';
 import 'package:budget/kerb/caps/cap_alerts_app.dart';
 import 'package:budget/kerb/food/food.dart';
 import 'package:budget/kerb/food/reminders.dart';
@@ -66,6 +67,11 @@ class FoodMonitor {
       } catch (_) {
         debugPrint('Kerb weekly snapshot unavailable');
       }
+    }
+    try {
+      await savings.update(entries, food.rules, targets, now);
+    } catch (e) {
+      debugPrint('Kerb savings refresh: ${e.runtimeType}');
     }
     await kerbCapAlerts.checkFood(food.status);
     if (kIsWeb) return;

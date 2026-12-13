@@ -1,5 +1,6 @@
 import 'package:budget/database/tables.dart';
 import 'package:budget/functions.dart';
+import 'package:budget/kerb/savings/savings_page.dart'; // Kerb: payday details.
 import 'package:budget/main.dart' show pageNavigationFrameworkKey;
 import 'package:budget/pages/addTransactionPage.dart';
 import 'package:budget/pages/upcomingOverdueTransactionsPage.dart';
@@ -65,9 +66,16 @@ runNotificationPayLoadsNoContext() {
 }
 
 Future<bool> runNotificationPayLoads(context) async {
-  print("Notification payload: " + notificationPayload.toString());
+  // Kerb: keep payloads out of logs.
   if (kIsWeb) return false;
   if (notificationPayload == null) return false;
+  if (notificationPayload!.startsWith('kerbPayday/')) {
+    final key = notificationPayload!.split('/').last;
+    notificationPayload = null;
+    navigatorKey.currentState?.push(MaterialPageRoute<void>(
+        builder: (_) => SavingsPage(reminder: key)));
+    return true;
+  }
   // Kerb: return to the food card on a meal-prep reminder.
   if (notificationPayload == 'kerbPrep' || notificationPayload == 'kerbCaps') {
     notificationPayload = null;

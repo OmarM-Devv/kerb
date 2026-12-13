@@ -149,6 +149,7 @@ class _ReviewState extends State<ReviewPage> {
                         }
                       });
                       await store.setJson(choicesKey, choices);
+                      foodMonitor.changed();
                     })
             ])
           ])));

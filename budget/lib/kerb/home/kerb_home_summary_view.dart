@@ -28,8 +28,10 @@ class KerbHomeSummaryView extends StatefulWidget {
     this.onOpenPayday,
     this.onOpenCaps,
     this.clock,
+    this.heldPence=0,
   });
 
+  final int heldPence;
   final KerbStore? store;
   final KerbTxnSource txns;
   final KerbCategorySource categories;
@@ -126,6 +128,7 @@ class _KerbHomeSummaryViewState extends State<KerbHomeSummaryView> {
     }
     final HomeSummaryData data = computeHomeSummary(
       payday: _payday,
+      heldPence:widget.heldPence,
       caps: _caps,
       txns: _txns,
       categoryNames: _names,
