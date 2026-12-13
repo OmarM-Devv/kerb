@@ -238,6 +238,19 @@ class _MonzoSettingsBodyState extends State<MonzoSettingsBody> {
           onPressed: _busy ? null : _chooseAccount,
           child: const Text("Choose account"),
         ),
+        const SizedBox(height: 8),
+        // Kerb: Monzo only gives history older than 90 days in the 5 minutes
+        // after you approve, so logging in again is the only way to re-pull
+        // it. Keeps the client ID and secret.
+        OutlinedButton(
+          key: const Key("monzo-full-history"),
+          onPressed: _busy
+              ? null
+              : () => _run(() async {
+                    await _service.connect();
+                  }),
+          child: const Text("Re-import full history (log in again)"),
+        ),
       ],
       if (status.phase != MonzoPhase.notSetUp) ...[
         const SizedBox(height: 8),
