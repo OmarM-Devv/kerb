@@ -336,6 +336,17 @@ class MonzoService {
     }
   }
 
+  Future<MonzoSyncResult> importStatement(List<MonzoTransaction> rows) async {
+    if (_polling || _running!=null) throw StateError('Sync in progress');
+    final job = sync.importStatement(rows);
+    _running = job;
+    try {
+      return await job;
+    } finally {
+      _running = null;
+    }
+  }
+
   Future<void> _markReconnect(String message) async {
     final MonzoSyncState state = await MonzoSyncState.load(store);
     state.lastError = "reconnect";

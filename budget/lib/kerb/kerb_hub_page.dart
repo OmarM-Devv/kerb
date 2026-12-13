@@ -1,6 +1,7 @@
 // Kerb: entry point for everything Kerb adds on top of Cashew.
 // Opened from Settings > "Kerb". Each feature owns its own page.
 
+import 'package:budget/kerb/review/review_page.dart';
 import 'package:budget/kerb/home/kerb_home_summary.dart';
 import 'package:budget/kerb/monzo/monzo_app.dart';
 import 'package:budget/kerb/monzo/monzo_service.dart';
@@ -58,6 +59,11 @@ class _HubState extends State<KerbHubPage> {
       dragDownToDismiss: !widget.dashboard,
       listWidgets: [
         if (widget.dashboard) const KerbHomeSummary(),
+        const SettingsContainerOpenPage(
+            openPage: ReviewPage(),
+            title: 'Review',
+            description: '12 months of spending · Import Monzo CSV',
+            icon: Icons.insights_rounded),
         ValueListenableBuilder(
             valueListenable: monzoService.status,
             builder: (_, status, __) => SettingsContainerOpenPage(
