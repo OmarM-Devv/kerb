@@ -32,7 +32,7 @@ Map<String, NavBarIconData> getNavBarIconsData() {
       iconData: appStateSettings["outlinedIcons"]
           ? Icons.home_outlined
           : Icons.home_rounded,
-      label: "home",
+      label: "kerb-tab", // Kerb: dashboard
       navigationIndexedStackIndex: 0,
     ),
     "transactions": NavBarIconData(

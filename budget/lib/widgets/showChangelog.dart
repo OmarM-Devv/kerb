@@ -1,3 +1,4 @@
+import 'package:budget/kerb/setup/targets.dart'; // Kerb: keep upstream history hidden.
 import 'package:budget/database/tables.dart';
 import 'package:budget/functions.dart';
 import 'package:budget/pages/activityPage.dart';
@@ -2455,6 +2456,7 @@ bool showChangelog(
   bool majorChangesOnly = false,
   Widget? extraWidget,
 }) {
+  if (!showLegacyTools) return false;
   String version = packageInfoGlobal?.version ?? "";
 
   List<Widget>? changelogPoints = getChangelogPointsWidgets(

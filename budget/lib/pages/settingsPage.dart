@@ -1,3 +1,4 @@
+import 'package:budget/kerb/setup/targets.dart'; // Kerb: hide legacy promotions.
 import 'package:budget/kerb/kerb_hub_page.dart';
 import 'package:budget/colors.dart';
 import 'package:budget/database/tables.dart' hide AppSettings;
@@ -10,7 +11,6 @@ import 'package:budget/pages/editHomePage.dart';
 import 'package:budget/pages/editObjectivesPage.dart';
 import 'package:budget/pages/homePage/homePageNetWorth.dart';
 import 'package:budget/pages/objectivesListPage.dart';
-import 'package:budget/pages/premiumPage.dart';
 import 'package:budget/pages/transactionsListPage.dart';
 import 'package:budget/pages/upcomingOverdueTransactionsPage.dart';
 import 'package:budget/struct/currencyFunctions.dart';
@@ -115,10 +115,7 @@ class MoreActionsPageState extends State<MoreActionsPage> {
           ),
         ],
         listWidgets: [
-          Padding(
-            padding: const EdgeInsetsDirectional.only(bottom: 8.0),
-            child: PremiumBanner(),
-          ),
+          // Kerb: local settings only.
           MorePages()
         ],
       );
@@ -242,11 +239,6 @@ class MorePages extends StatelessWidget {
                           ),
                         )
                       : SizedBox.shrink(),
-              if (hasSideNavigation == false)
-                Expanded(
-                    child: GoogleAccountLoginButton(
-                  key: settingsGoogleAccountLoginButtonKey,
-                )),
             ],
           ),
           if (hasSideNavigation == false)
@@ -272,7 +264,7 @@ class MorePages extends StatelessWidget {
                 ),
               ],
             ),
-          if (hasSideNavigation == false)
+          if (showLegacyTools && !hasSideNavigation)
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -577,7 +569,7 @@ class SettingsPageContent extends StatelessWidget {
         //   icon: appStateSettings["outlinedIcons"] ? Icons.auto_fix_high_outlined : Icons.auto_fix_high_rounded,
         // ),
 
-        appStateSettings["emailScanning"]
+        showLegacyTools && appStateSettings["emailScanning"]
             ? SettingsContainerOpenPage(
                 openPage: AutoTransactionsPageEmail(),
                 title: "auto-email-transactions".tr(),
@@ -626,10 +618,6 @@ class SettingsPageContent extends StatelessWidget {
 
         ImportDB(),
 
-        GoogleAccountLoginButton(
-          isOutlinedButton: false,
-          forceButtonName: "google-drive".tr(),
-        ),
       ],
     );
   }
@@ -713,8 +701,6 @@ class MoreOptionsPagePreferences extends StatelessWidget {
         PrimaryCurrencySetting(),
         SettingsHeader(title: "budgets".tr()),
         BudgetSettings(),
-        SettingsHeader(title: "goals".tr()),
-        ObjectiveSettings(),
         SettingsHeader(title: "titles".tr()),
         TitlesSettings(),
         SettingsHeader(title: "widgets".tr()),

@@ -69,9 +69,7 @@ class BottomNavBarState extends State<BottomNavBar> {
 
   int getNavigationStackedIndexFromBarIndex(int barIndex) {
     if (barIndex == 0) {
-      return navBarIconsData[appStateSettings["customNavBarShortcut0"]]
-              ?.navigationIndexedStackIndex ??
-          0;
+      return 0; // Kerb: pin the dashboard.
     } else if (barIndex == 1) {
       return navBarIconsData[appStateSettings["customNavBarShortcut1"]]
               ?.navigationIndexedStackIndex ??
@@ -86,10 +84,7 @@ class BottomNavBarState extends State<BottomNavBar> {
   }
 
   int getNavigationBarIndexFromStackedIndex(int stackedIndex) {
-    if (stackedIndex ==
-        (navBarIconsData[appStateSettings["customNavBarShortcut0"]]
-                ?.navigationIndexedStackIndex ??
-            0))
+    if (stackedIndex == 0)
       return 0;
     else if (stackedIndex ==
         (navBarIconsData[appStateSettings["customNavBarShortcut1"]]
@@ -353,6 +348,9 @@ class CustomizableNavigationBarIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     NavBarIconData navBarIconData;
+    if (shortcutAppSettingKey == "customNavBarShortcut0") {
+      return navigationBarIconBuilder(navBarIconsData["home"]!);
+    }
     if (navBarIconsData.containsKey(appStateSettings[shortcutAppSettingKey])) {
       navBarIconData =
           navBarIconsData[appStateSettings[shortcutAppSettingKey]]!;
@@ -396,13 +394,6 @@ class SelectNavBarShortcutPopup extends StatelessWidget {
       children: [
         NavBarShortcutSelection(
           shortcutAppSettingKey: shortcutAppSettingKey,
-          navBarIconDataKey: "home",
-          onSettings: () {
-            pushRoute(context, EditHomePage());
-          },
-        ),
-        NavBarShortcutSelection(
-          shortcutAppSettingKey: shortcutAppSettingKey,
           navBarIconDataKey: "transactions",
           onSettings: () {
             openBottomSheet(
@@ -423,19 +414,6 @@ class SelectNavBarShortcutPopup extends StatelessWidget {
               PopupFramework(
                 hasPadding: false,
                 child: BudgetSettings(),
-              ),
-            );
-          },
-        ),
-        NavBarShortcutSelection(
-          shortcutAppSettingKey: shortcutAppSettingKey,
-          navBarIconDataKey: "goals",
-          onSettings: () {
-            openBottomSheet(
-              context,
-              PopupFramework(
-                hasPadding: false,
-                child: ObjectiveSettings(),
               ),
             );
           },
@@ -469,10 +447,6 @@ class SelectNavBarShortcutPopup extends StatelessWidget {
               ),
             );
           },
-        ),
-        NavBarShortcutSelection(
-          shortcutAppSettingKey: shortcutAppSettingKey,
-          navBarIconDataKey: "loans",
         ),
       ],
     );
@@ -594,7 +568,9 @@ class NavBarIcon extends StatelessWidget {
           color: selected
               ? Theme.of(context).colorScheme.onSecondaryContainer
               : null,
-          icon: Transform.scale(
+          icon: navigationBarIndex == 0
+              ? const FittedBox(child: Text('Kerb', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)))
+              : Transform.scale(
             scale: customIconScale,
             child: Icon(
               icon,

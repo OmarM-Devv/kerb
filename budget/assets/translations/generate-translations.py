@@ -1,27 +1,9 @@
 import csv
 import json
 import os
-import requests
-
-dir_path = os.path.dirname(os.path.realpath(__file__)) + "\\"
-
+# Kerb: regenerate from the checked-in translations, without overwriting edits.
+dir_path = os.path.dirname(os.path.realpath(__file__)) + os.sep
 csv_file_name = 'translations.csv'
-
-google_sheets_url = 'https://docs.google.com/spreadsheets/d/1QQqt28cmrby6JqxLm-oxUXCuM3alniLJ6IRhcPJDOtk/gviz/tq?tqx=out:csv'
-
-print("Downloading CSV...")
-
-response = requests.get(google_sheets_url)
-
-if response.status_code == 200:
-    with open(dir_path + csv_file_name, 'wb') as csv_file:
-        csv_file.write(response.content)
-    print('CSV file downloaded successfully')
-else:
-    print('Failed to download CSV - status code: ', response.status_code)
-
-print("Reading", dir_path + csv_file_name)
-
 
 # Read the CSV file
 with open(dir_path + csv_file_name, 'r', encoding='utf-8') as file:
