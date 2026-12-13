@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'package:budget/kerb/food/food.dart';
+import 'package:budget/kerb/food/food_app.dart';
 import 'dart:math' as math;
 import 'package:budget/kerb/kerb_store.dart';
 import 'package:budget/kerb/monzo/monzo_app.dart';
@@ -20,6 +22,7 @@ class ReviewPage extends StatefulWidget {
 
 class _ReviewState extends State<ReviewPage> {
   final store = KerbStore.instance;
+  FoodRules rules = FoodRules({});
   List<Entry> data = [];
   Map<String, dynamic> choices = {}, renew = {};
   String? message;
@@ -36,6 +39,7 @@ class _ReviewState extends State<ReviewPage> {
     try {
       now = DateTime.now();
       data = await readEntries(DateTime(now.year, now.month - 11), now);
+      rules = await loadRules();
       choices = await store.getJson(choicesKey) ?? {};
       renew = await store.getJson(renewKey) ?? {};
     } catch (_) {
@@ -72,6 +76,7 @@ class _ReviewState extends State<ReviewPage> {
                   ]));
       if (ok != true) return;
       final r = await monzoService.importStatement(rows);
+      foodMonitor.changed();
       message =
           '${r.inserted} added · ${r.linked} matched · ${r.skipped} skipped';
     } on FormatException {
@@ -116,6 +121,21 @@ class _ReviewState extends State<ReviewPage> {
             Text('${m.name} · ${gbp(m.total)}',
                 style: Theme.of(context).textTheme.titleMedium),
             Wrap(spacing: 6, children: [
+              FilterChip(
+                  label: const Text('Tag food out'),
+                  selected: rules.tags.contains(m.key),
+                  onSelected: (on) async {
+                    setState(() {
+                      if (on) {
+                        rules.tags.add(m.key);
+                      } else {
+                        rules.tags.remove(m.key);
+                      }
+                    });
+                    await store.setJson(foodTagsKey,
+                        {for (final name in rules.tags) name: true});
+                    foodMonitor.changed();
+                  }),
               for (final c in Choice.values)
                 ChoiceChip(
                     label: Text(c.name[0].toUpperCase() + c.name.substring(1)),
@@ -135,7 +155,8 @@ class _ReviewState extends State<ReviewPage> {
 
   @override
   Widget build(BuildContext context) {
-    final review = YearReview(data, now, choices: choices);
+    final review =
+        YearReview(data, now, choices: choices, isFood: rules.matches);
     final categories = review.categories.keys.toList()
       ..sort((a, b) => review.categories[b]!.compareTo(review.categories[a]!));
     final colors = {

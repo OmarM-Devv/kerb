@@ -86,6 +86,21 @@ class CapAlertService {
     return alerts;
   }
 
+  /// The food bucket spans multiple categories and has its own week start.
+  /// Keep a separate ledger so category edits cannot reset these alerts.
+  Future<void> checkFood(CapStatus status) async {
+    final store = _store ?? KerbStore.instance;
+    const key = 'food.alerts';
+    final ledger = CapAlertLedger.fromJson(await store.getJson(key));
+    final alerts = evaluateCapAlerts([status], ledger);
+    if (alerts.isEmpty) return;
+    await store.setJson(key, ledger.toJson());
+    for (final alert in alerts) {
+      final text = capAlertText(alert, 'Food out', formatGbpCompact);
+      await notifier.show(alert, text.title, text.body);
+    }
+  }
+
   /// Re-checks (debounced) whenever transactions change. Idempotent.
   void startWatching({Duration debounce = const Duration(milliseconds: 800)}) {
     _watch ??= txns.changes().listen((_) {

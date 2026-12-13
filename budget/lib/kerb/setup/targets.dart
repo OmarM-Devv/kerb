@@ -11,13 +11,16 @@ int? targetPence(String input) {
 }
 
 class Targets {
-  const Targets({this.food = defaultFoodLimit, this.goal});
+  const Targets(
+      {this.food = defaultFoodLimit, this.goal, this.day = DateTime.sunday});
+  final int day;
   final int food;
   final int? goal;
   static const key = 'targets';
   factory Targets.fromJson(Map<String, dynamic>? data) => Targets(
         food: data?['food'] as int? ?? defaultFoodLimit,
+        day: data?['day'] as int? ?? DateTime.sunday,
         goal: data?['goal'] as int?,
       );
-  Map<String, dynamic> toJson() => {'food': food, 'goal': goal};
+  Map<String, dynamic> toJson() => {'food': food, 'goal': goal, 'day': day};
 }

@@ -1,3 +1,4 @@
+import 'package:budget/kerb/food/food.dart';
 import 'package:budget/database/initializeDefaultDatabase.dart';
 import 'package:budget/kerb/kerb_store.dart';
 import 'package:budget/kerb/monzo/monzo_settings_page.dart';
@@ -18,6 +19,7 @@ class _WelcomeState extends State<KerbWelcome> {
   late int step = widget.edit ? 3 : 0;
   final food = TextEditingController();
   final goal = TextEditingController();
+  int day = DateTime.sunday;
   bool busy = true;
   String? error;
 
@@ -33,6 +35,7 @@ class _WelcomeState extends State<KerbWelcome> {
       final targets =
           Targets.fromJson(await KerbStore.instance.getJson(Targets.key));
       if (!mounted) return;
+      day = targets.day;
       food.text = (targets.food / 100).toStringAsFixed(2);
       if (targets.goal != null) {
         goal.text = (targets.goal! / 100).toStringAsFixed(2);
@@ -84,7 +87,10 @@ class _WelcomeState extends State<KerbWelcome> {
       final store = KerbStore.instance;
       await store.setJson(
           Targets.key,
-          Targets(food: targetPence(food.text)!, goal: targetPence(goal.text))
+          Targets(
+                  day: day,
+                  food: targetPence(food.text)!,
+                  goal: targetPence(goal.text))
               .toJson());
       if (await store.getString('started') == null) {
         await store.setString('started', DateTime.now().toIso8601String());
@@ -169,6 +175,16 @@ class _WelcomeState extends State<KerbWelcome> {
                     border: const OutlineInputBorder(),
                     prefixText: '£ ',
                     labelText: step == 3 ? 'Weekly limit' : 'Goal (optional)')),
+          if (step == 3)
+            DropdownButtonFormField<int>(
+                value: day,
+                decoration: const InputDecoration(
+                    labelText: 'Meal prep day · week starts'),
+                items: [
+                  for (final (i, name) in weekdays.indexed)
+                    DropdownMenuItem(value: i + 1, child: Text(name))
+                ],
+                onChanged: (v) => setState(() => day = v ?? day)),
           if (error != null)
             Text(error!, style: TextStyle(color: theme.colorScheme.error)),
           const SizedBox(height: 24),

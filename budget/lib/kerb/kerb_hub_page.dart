@@ -1,6 +1,8 @@
 // Kerb: entry point for everything Kerb adds on top of Cashew.
 // Opened from Settings > "Kerb". Each feature owns its own page.
 
+import 'package:budget/kerb/food/food_card.dart';
+import 'package:budget/kerb/kerb_startup.dart';
 import 'package:budget/kerb/review/review_page.dart';
 import 'package:budget/kerb/home/kerb_home_summary.dart';
 import 'package:budget/kerb/monzo/monzo_app.dart';
@@ -27,6 +29,7 @@ class _HubState extends State<KerbHubPage> {
   void initState() {
     super.initState();
     refresh();
+    if (widget.dashboard) kerbOnAppOpen();
   }
 
   Future<void> refresh() async {
@@ -58,6 +61,7 @@ class _HubState extends State<KerbHubPage> {
       backButton: !widget.dashboard,
       dragDownToDismiss: !widget.dashboard,
       listWidgets: [
+        if (widget.dashboard) const FoodCard(),
         if (widget.dashboard) const KerbHomeSummary(),
         const SettingsContainerOpenPage(
             openPage: ReviewPage(),

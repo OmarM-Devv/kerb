@@ -7,6 +7,7 @@
 //   3. re-check category caps and fire 80% / 100% alerts.
 // Every step is isolated: a failure in one never blocks the others or the app.
 
+import 'package:budget/kerb/food/food_app.dart';
 import 'package:budget/kerb/monzo/monzo_app.dart';
 import 'package:budget/struct/settings.dart';
 import 'package:flutter/foundation.dart';
@@ -33,12 +34,14 @@ Future<void> kerbOnAppOpen() async {
   try {
     // --- 1. Apple Pay pending queue (budgeting/shortcuts feature) ---
     await _safe("applePayQueue", kerbDrainApplePayQueue);
+    await _safe("weekly food", foodMonitor.refresh);
     // --- end 1 ---
 
     // --- 2. Monzo sync (Monzo feature) ---
     // Throttled to once per 10 minutes, skipped when not connected.
     await _safe("monzo", monzoSyncOnAppOpen);
 
+    foodMonitor.changed();
     // --- end 2 ---
 
     // --- 3. Category cap alerts (budgeting feature) ---

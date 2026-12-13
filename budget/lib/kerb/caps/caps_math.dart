@@ -118,7 +118,7 @@ class CapStatus {
   final DateRange range;
   final double spent;
 
-  CapState get state => capStateFor(spent, cap.limit);
+  CapState get state => cap.limit==0 && spent>0 ? CapState.over : capStateFor(spent, cap.limit);
   double get fraction => cap.limit <= 0 ? 0 : spent / cap.limit;
   double get remaining => cap.limit - spent;
   double get overBy => spent > cap.limit ? spent - cap.limit : 0;

@@ -16,12 +16,89 @@ enum KerbApplePayQueue {
   private static let lock = NSLock()
 
   /// Appends one entry. Safe to call from any thread.
-  static func append(_ entry: [String: String]) {
+  static func append(_ entry: [String: String]) -> String? {
     lock.lock()
     defer { lock.unlock() }
     var entries = readLocked()
     entries.append(entry)
     writeLocked(entries)
+    return nudge(entry, entries)
+  }
+
+  // Kerb: the persisted total covers ledger entries only. Add undrained
+  // payments under the same lock, so back-to-back taps see each other.
+  private static let foodKey = "kerb.foodSnapshot"
+
+  static func setSnapshot(_ snapshot: [String: Any]) {
+    lock.lock()
+    defer { lock.unlock() }
+    UserDefaults.standard.set(snapshot, forKey: foodKey)
+  }
+
+  private static func normalise(_ merchant: String) -> String {
+    var value = merchant.lowercased()
+    for pattern in [#"^(sq|sumup|zettle|izettle|sp|pp|paypal|tst|ls)\s*\*\s*"#,
+                    #"[^a-z0-9 ]"#, #"\b(ltd|limited|plc|uk|gb|london|store|stores|the)\b"#,
+                    #"\b\d+\b"#, #"\s+"#] {
+      value = value.replacingOccurrences(of: pattern, with: " ", options: .regularExpression)
+    }
+    return value.trimmingCharacters(in: .whitespaces)
+  }
+
+  private static func pence(_ raw: String) -> Int? {
+    var value = raw.lowercased().replacingOccurrences(of: "gbp", with: "")
+      .replacingOccurrences(of: #"[\s£()+−-]"#, with: "", options: .regularExpression)
+    if value.contains(",") {
+      if value.range(of: #",\d{1,2}$"#, options: .regularExpression) != nil {
+        value = value.replacingOccurrences(of: ".", with: "").replacingOccurrences(of: ",", with: ".")
+      } else {
+        value = value.replacingOccurrences(of: ",", with: "")
+      }
+    }
+    guard let number = Double(value), number > 0, number < 100000000 else { return nil }
+    return Int((number * 100).rounded())
+  }
+
+  private static func nudge(_ entry: [String: String], _ entries: [[String: String]]) -> String? {
+    guard let snap = UserDefaults.standard.dictionary(forKey: foodKey),
+          let day = snap["day"] as? Int, (1...7).contains(day),
+          let cap = snap["cap"] as? Int, let spent = snap["spent"] as? Int,
+          let brands = snap["brands"] as? [String], let names = snap["names"] as? [String],
+          let merchant = entry["merchant"], let price = pence(entry["amount"] ?? "") else { return nil }
+
+    func matches(_ key: String) -> Bool {
+      names.contains(key) || brands.contains(where: { " \(key) ".contains(" \($0) ") })
+    }
+    guard matches(normalise(merchant)) else { return nil }
+
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = .current
+    let today = calendar.startOfDay(for: Date())
+    let isoDay = (calendar.component(.weekday, from: today) + 5) % 7 + 1
+    guard let start = calendar.date(byAdding: .day, value: -((isoDay - day + 7) % 7), to: today) else { return nil }
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.calendar = calendar
+    formatter.dateFormat = "yyyy-MM-dd"
+    var total = (snap["start"] as? String) == formatter.string(from: start) ? spent : 0
+    let iso = ISO8601DateFormatter()
+    var recent = [String: Date]()
+    for item in entries {
+      guard let time = iso.date(from: item["timestamp"] ?? ""), time >= start,
+            let cost = pence(item["amount"] ?? "") else { continue }
+      let key = normalise(item["merchant"] ?? "")
+      guard matches(key) else { continue }
+      let id = "\(key):\(cost)"
+      if let previous = recent[id], abs(time.timeIntervalSince(previous)) <= 120 { continue }
+      recent[id] = time
+      total += cost
+    }
+    func money(_ n: Int) -> String { String(format: "£%.2f", Double(n) / 100) }
+    let paid = "\(money(price)) at \(merchant)."
+    if total > cap {
+      return "\(paid) Over your food-out limit by \(money(total - cap)) this week. Meal prep’s waiting at home."
+    }
+    return "\(paid) That’s \(money(total)) of your \(money(cap)) food-out week. \(money(cap - total)) left."
   }
 
   /// Returns every pending entry and clears the queue in one step.
@@ -122,7 +199,9 @@ struct LogApplePayIntent: AppIntent {
     if !trimmedCard.isEmpty {
       entry["card"] = trimmedCard
     }
-    KerbApplePayQueue.append(entry)
+    if let message = KerbApplePayQueue.append(entry) {
+      return .result(dialog: "\(message)")
+    }
 
     let shownAmount = Self.displayAmount(trimmedAmount)
     return .result(dialog: "Logged \(shownAmount) at \(merchantName) in Kerb")

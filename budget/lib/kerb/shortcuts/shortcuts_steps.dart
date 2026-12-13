@@ -24,7 +24,7 @@ const List<String> appIntentSteps = [
   "Tap the Merchant field and choose Shortcut Input. Then tap the blue "
       "Shortcut Input variable and pick Merchant.",
   "Do the same for Amount (pick Amount) and Card (pick Card or Pass).",
-  "Tap Done.",
+  "Leave Show When Run on if available for the food-out dialog. Tap Done.",
 ];
 
 /// Alternative: open a kerb:// link. Opens Kerb for a moment every time.
