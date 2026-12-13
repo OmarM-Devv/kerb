@@ -206,14 +206,57 @@ void main() {
       expect(total, 230);
       expect(sizes, [100, 100, 30]);
       final reqs = rig.fake.requestsTo('/transactions');
-      expect(reqs, hasLength(3));
       final q0 = reqs[0].url.queryParametersAll;
       expect(q0['account_id'], [fakeAccountId]);
       expect(q0['limit'], ['100']);
       expect(q0['expand[]'], ['merchant']);
       expect(q0['since'], ['2024-12-31T23:59:59Z']);
+      expect(q0['before'], ['2025-01-30T23:59:59Z']);
       expect(reqs[1].url.queryParameters['since'], 'tx_0099');
+      expect(reqs[1].url.queryParameters['before'], '2025-01-30T23:59:59Z');
       expect(reqs[2].url.queryParameters['since'], 'tx_0199');
+      // Then one request per later 30-day window, the last one open-ended.
+      expect(reqs[3].url.queryParameters['since'], '2025-01-30T23:59:59Z');
+      expect(reqs.last.url.queryParameters.containsKey('before'), isFalse);
+    });
+
+    test('years of history are fetched in windows Monzo accepts', () async {
+      // Fake "now" is 2026-12-10. Three-plus years of weekly spending.
+      final DateTime start = DateTime.utc(2023, 6, 1);
+      int n = 0;
+      for (DateTime t = start;
+          t.isBefore(rig.fake.now);
+          t = t.add(const Duration(days: 7))) {
+        rig.fake.addTx(fakeTx('tx_${(n++).toString().padLeft(4, '0')}', t, -250,
+            merchant: 'Fake Cafe'));
+      }
+      final List<String> ids = [];
+      final int total = await rig.api.forEachTransactionPage(fakeAccountId,
+          since: start,
+          onPage: (page) async => ids.addAll(page.map((t) => t.id)));
+      expect(total, n);
+      expect(ids.toSet(), hasLength(n), reason: 'no duplicates');
+      expect(ids, [...ids]..sort(), reason: 'oldest first');
+      final reqs = rig.fake.requestsTo('/transactions');
+      for (final r in reqs) {
+        final p = r.url.queryParameters;
+        final DateTime from = DateTime.parse(p['since']!);
+        final DateTime to =
+            p['before'] == null ? rig.fake.now : DateTime.parse(p['before']!);
+        expect(to.difference(from).inDays, lessThanOrEqualTo(31));
+      }
+    });
+
+    test('null since starts from 2015, not an unbounded request', () async {
+      rig.fake.addTx(fakeTx('tx_a', DateTime.utc(2016, 3, 1), -100));
+      rig.fake.addTx(fakeTx('tx_b', DateTime.utc(2026, 12, 1), -100));
+      final List<String> ids = [];
+      await rig.api.forEachTransactionPage(fakeAccountId,
+          onPage: (page) async => ids.addAll(page.map((t) => t.id)));
+      expect(ids, ['tx_a', 'tx_b']);
+      final first = rig.fake.requestsTo('/transactions').first;
+      expect(first.url.queryParameters['since'], '2015-01-01T00:00:00Z');
+      expect(first.url.queryParameters['before'], isNotNull);
     });
 
     test('single transaction with merchant expand', () async {

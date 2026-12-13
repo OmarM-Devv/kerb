@@ -39,10 +39,11 @@ void main() {
     expect(rig.ledger.transactions, hasLength(250));
 
     final reqs = rig.fake.requestsTo('/transactions');
-    expect(reqs, hasLength(3));
+    // Starts at account creation and walks forwards in windows small enough
+    // for Monzo (it refuses more than ~1 year per call).
     expect(reqs[0].url.queryParameters['since'], '2023-01-15T09:00:00Z');
-    expect(reqs[1].url.queryParameters['since'], 'tx_0099');
-    expect(reqs[2].url.queryParameters['since'], 'tx_0199');
+    expect(reqs[0].url.queryParameters['before'], '2023-02-14T09:00:00Z');
+    expect(reqs.last.url.queryParameters.containsKey('before'), isFalse);
 
     final MonzoSyncState s = await MonzoSyncState.load(rig.store);
     expect(s.fullHistoryDone, isTrue);

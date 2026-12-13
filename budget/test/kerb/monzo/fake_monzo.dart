@@ -209,6 +209,23 @@ class FakeMonzo {
           return _json(403, {"code": "forbidden.verification_required"});
         }
       }
+      final String? beforeParam = q["before"];
+      final DateTime? before =
+          beforeParam == null ? null : DateTime.parse(beforeParam);
+      // Like real Monzo: more than about a year in one call is refused.
+      if (since != null) {
+        DateTime? start;
+        if (since.startsWith("tx_")) {
+          final Map<String, dynamic>? t = txById(since);
+          if (t != null) start = DateTime.parse(t["created"] as String);
+        } else {
+          start = DateTime.parse(since);
+        }
+        if (start != null &&
+            (before ?? now).difference(start) > const Duration(days: 365)) {
+          return _json(400, {"code": "bad_request.invalid_time_range"});
+        }
+      }
       if (since != null) {
         if (since.startsWith("tx_")) {
           final int i = transactions.indexWhere((t) => t["id"] == since);
@@ -218,6 +235,10 @@ class FakeMonzo {
           list = transactions.where(
               (t) => !DateTime.parse(t["created"] as String).isBefore(s));
         }
+      }
+      if (before != null) {
+        list = list.where(
+            (t) => DateTime.parse(t["created"] as String).isBefore(before));
       }
       return _json(200, {"transactions": list.take(limit).toList()});
     }

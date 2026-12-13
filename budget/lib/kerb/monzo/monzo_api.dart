@@ -320,30 +320,60 @@ class MonzoApiClient {
     return _list(json["transactions"]).map(MonzoTransaction.fromJson).toList();
   }
 
-  /// All transactions after [since] (or from the start of the account when
-  /// null), paging forwards with limit=100 by passing the last id as `since`.
-  /// [onPage] is called with each page as it arrives.
+  /// Monzo returns 400 bad_request.invalid_time_range when one request spans
+  /// more than about a year, so history is walked forwards in windows of
+  /// this size, each bounded by `before`.
+  static const Duration transactionWindow = Duration(days: 30);
+
+  /// Used when the account's creation date is unknown. Monzo launched in 2015.
+  static final DateTime earliestHistory = DateTime.utc(2015, 1, 1);
+
+  /// All transactions after [since] (or from [earliestHistory] when null).
+  /// Walks forwards in [transactionWindow] slices. Inside each slice it pages
+  /// with limit=100, passing the last id as `since` and the slice end as
+  /// `before`. The last slice has no `before`, so nothing created just now is
+  /// missed. [onPage] is called with each page as it arrives.
   Future<int> forEachTransactionPage(
     String accountId, {
     DateTime? since,
     required Future<void> Function(List<MonzoTransaction> page) onPage,
     int pageSize = 100,
-    int maxPages = 2000,
+    int maxPages = 5000,
   }) async {
-    String? cursor = since == null ? null : rfc3339(since);
+    final DateTime now = _now().toUtc();
+    DateTime windowStart = (since ?? earliestHistory).toUtc();
     int total = 0;
-    final Set<String> seenCursors = {};
-    for (int i = 0; i < maxPages; i++) {
-      final List<MonzoTransaction> page =
-          await listTransactionsPage(accountId, since: cursor, limit: pageSize);
-      if (page.isEmpty) break;
-      page.sort((a, b) => a.created.compareTo(b.created));
-      await onPage(page);
-      total += page.length;
-      if (page.length < pageSize) break;
-      final String next = page.last.id;
-      if (!seenCursors.add(next)) break; // defensive: no progress
-      cursor = next;
+    int pages = 0;
+    final Set<String> seenIds = {};
+    while (pages < maxPages) {
+      final DateTime windowEnd = windowStart.add(transactionWindow);
+      final bool last = !windowEnd.isBefore(now);
+      final String? before = last ? null : rfc3339(windowEnd);
+      String cursor = rfc3339(windowStart);
+      final Set<String> seenCursors = {};
+      while (pages < maxPages) {
+        final List<MonzoTransaction> page = await listTransactionsPage(
+            accountId,
+            since: cursor,
+            before: before,
+            limit: pageSize);
+        pages++;
+        // Window edges can overlap by a second: never hand a duplicate on.
+        final List<MonzoTransaction> fresh =
+            page.where((t) => seenIds.add(t.id)).toList();
+        fresh.sort((a, b) => a.created.compareTo(b.created));
+        if (fresh.isNotEmpty) {
+          await onPage(fresh);
+          total += fresh.length;
+        }
+        if (page.length < pageSize) break;
+        page.sort((a, b) => a.created.compareTo(b.created));
+        final String next = page.last.id;
+        if (!seenCursors.add(next)) break; // defensive: no progress
+        cursor = next;
+      }
+      if (last) break;
+      windowStart = windowEnd;
     }
     return total;
   }

@@ -94,6 +94,8 @@ void main() {
     }
     expect(find.text('Imported: 43 transactions'), findsOneWidget);
     expect(find.textContaining('1 new'), findsOneWidget);
+    // Re-pulling full history is possible without re-entering the secret.
+    expect(find.byKey(const Key('monzo-full-history')), findsOneWidget);
 
     await tester.ensureVisible(find.byKey(const Key('monzo-disconnect')));
     await tester.tap(find.byKey(const Key('monzo-disconnect')));
