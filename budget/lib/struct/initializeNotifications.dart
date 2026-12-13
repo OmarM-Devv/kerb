@@ -1,5 +1,6 @@
 import 'package:budget/database/tables.dart';
 import 'package:budget/functions.dart';
+import 'package:budget/main.dart' show pageNavigationFrameworkKey;
 import 'package:budget/pages/addTransactionPage.dart';
 import 'package:budget/pages/upcomingOverdueTransactionsPage.dart';
 import 'package:budget/struct/databaseGlobal.dart';
@@ -14,13 +15,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 Future<String?> initializeNotifications() async {
-  // Since iOS cannot send scheduled notifications when the app is open
-  // There is no need to listen to incoming notification payloads
-  if (getPlatform(ignoreEmulation: true) != PlatformOS.isIOS) {
+  // Kerb: register iOS notification taps too. Permission is requested after setup.
+  if (!kIsWeb) {
     const AndroidInitializationSettings initializationSettingsAndroid =
         AndroidInitializationSettings('notification_icon_android2');
     final DarwinInitializationSettings initializationSettingsDarwin =
         DarwinInitializationSettings(
+            requestAlertPermission: false, requestSoundPermission:false, requestBadgePermission:false,
             onDidReceiveLocalNotification: (_, __, ___, ____) {});
 
     final InitializationSettings initializationSettings =
@@ -43,6 +44,7 @@ Future<String?> initializeNotifications() async {
   return response;
 }
 
+@pragma('vm:entry-point') // Kerb: retained in release builds.
 onSelectNotification(NotificationResponse notificationResponse) async {
   String? payloadData = notificationResponse.payload;
   notificationPayload = payloadData;
@@ -66,6 +68,12 @@ Future<bool> runNotificationPayLoads(context) async {
   print("Notification payload: " + notificationPayload.toString());
   if (kIsWeb) return false;
   if (notificationPayload == null) return false;
+  // Kerb: return to the food card on a meal-prep reminder.
+  if (notificationPayload == 'kerbPrep' || notificationPayload == 'kerbCaps') {
+    notificationPayload = null;
+    pageNavigationFrameworkKey.currentState?.changePage(0);
+    return true;
+  }
   if (notificationPayload == "addTransaction") {
     // Add a delay so the keyboard can focus
     await Future.delayed(Duration(milliseconds: 50), () async {

@@ -50,6 +50,12 @@ import app_links
     )
     channel.setMethodCallHandler { call, result in
       switch call.method {
+      // Kerb: the App Intent runs in Runner and uses the same defaults.
+      case "foodSnapshot":
+        if let snapshot = call.arguments as? [String: Any] {
+          KerbApplePayQueue.setSnapshot(snapshot)
+        }
+        result(nil)
       case "drainPending":
         result(KerbApplePayQueue.drain())
       default:
