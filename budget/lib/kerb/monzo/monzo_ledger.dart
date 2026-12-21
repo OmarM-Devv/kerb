@@ -47,6 +47,10 @@ abstract class MonzoLedger {
   Future<String> ensureExpenseCategory(String name, String iconName,
       {String? knownPk});
 
+  /// Pk of Cashew's balance-correction category (created if missing). Kerb
+  /// files moves between his own accounts there; budgets ignore it.
+  Future<String> ensureOwnTransferCategory();
+
   /// Moves an existing transaction to [categoryPk]. Returns false if missing.
   Future<bool> setCategory(String pk, String categoryPk);
 
@@ -121,19 +125,12 @@ class InMemoryMonzoLedger implements MonzoLedger {
   @override
   Future<List<LedgerCategory>> mainCategories() async => categories;
 
+  bool hasOwnTransferCategory = false;
+
   @override
-  Future<String> ensureExpenseCategory(String name, String iconName,
-      {String? knownPk}) async {
-    if (knownPk != null && categories.any((c) => c.pk == knownPk)) {
-      return knownPk;
-    }
-    for (final MapEntry<String, String> c in categoryNames.entries) {
-      if (c.value == name) return c.key;
-    }
-    final String pk = "cat-${_next++}";
-    categories.add(LedgerCategory(pk: pk, income: false));
-    categoryNames[pk] = name;
-    return pk;
+  Future<String> ensureOwnTransferCategory() async {
+    hasOwnTransferCategory = true;
+    return "0";
   }
 
   @override
@@ -150,6 +147,21 @@ class InMemoryMonzoLedger implements MonzoLedger {
       walletPk: t.walletPk,
     );
     return true;
+  }
+
+  @override
+  Future<String> ensureExpenseCategory(String name, String iconName,
+      {String? knownPk}) async {
+    if (knownPk != null && categories.any((c) => c.pk == knownPk)) {
+      return knownPk;
+    }
+    for (final MapEntry<String, String> c in categoryNames.entries) {
+      if (c.value == name) return c.key;
+    }
+    final String pk = "cat-${_next++}";
+    categories.add(LedgerCategory(pk: pk, income: false));
+    categoryNames[pk] = name;
+    return pk;
   }
 
   @override

@@ -21,6 +21,7 @@ class MonzoAccount {
     required this.description,
     this.created,
     this.accountNumber,
+    this.ownerNames = const [],
   });
 
   final String id;
@@ -29,6 +30,9 @@ class MonzoAccount {
   final String description;
   final DateTime? created;
   final String? accountNumber;
+
+  /// Account holders' names (`owners[].preferred_name`).
+  final List<String> ownerNames;
 
   bool get isCurrentAccount => type == "uk_retail";
 
@@ -52,6 +56,12 @@ class MonzoAccount {
         description: json["description"] as String? ?? "",
         created: _parseTime(json["created"]),
         accountNumber: json["account_number"] as String?,
+        ownerNames: [
+          if (json["owners"] is List)
+            for (final dynamic o in json["owners"] as List)
+              if (o is Map && o["preferred_name"] is String)
+                o["preferred_name"] as String,
+        ],
       );
 }
 

@@ -12,6 +12,7 @@ import 'package:budget/kerb/monzo/monzo_api.dart';
 import 'package:budget/kerb/monzo/monzo_models.dart';
 import 'package:budget/kerb/monzo/monzo_state.dart';
 import 'package:budget/kerb/monzo/monzo_sync.dart';
+import 'package:budget/kerb/monzo/own_accounts.dart';
 import 'package:budget/kerb/monzo/secret_store.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -385,6 +386,13 @@ class MonzoService {
   }
 
   Future<List<MonzoAccount>> currentAccounts() => sync.currentAccounts();
+
+  /// Payees he marked as his own accounts at other banks.
+  Future<List<String>> ownPayees() => OwnAccounts.loadPayees(store);
+
+  /// Saves the list; the next sync re-files matching transactions.
+  Future<void> setOwnPayees(List<String> payees) =>
+      OwnAccounts.savePayees(store, payees);
 
   Future<void> chooseAccount(MonzoAccount account) async {
     await sync.chooseAccount(account);
