@@ -3,6 +3,8 @@
 
 import 'package:budget/database/tables.dart';
 import 'package:budget/kerb/monzo/monzo_ledger.dart';
+import 'package:budget/pages/addWalletPage.dart'
+    show initializeBalanceCorrectionCategory;
 import 'package:budget/struct/databaseGlobal.dart';
 import 'package:drift/drift.dart';
 
@@ -49,6 +51,55 @@ class CashewMonzoLedger implements MonzoLedger {
     return all
         .map((c) => LedgerCategory(pk: c.categoryPk, income: c.income))
         .toList();
+  }
+
+  @override
+  Future<String> ensureExpenseCategory(String name, String iconName,
+      {String? knownPk}) async {
+    final List<TransactionCategory> all = await database.getAllCategories();
+    if (knownPk != null) {
+      for (final TransactionCategory c in all) {
+        if (c.categoryPk == knownPk) return knownPk;
+      }
+    }
+    for (final TransactionCategory c in all) {
+      if (!c.income && c.name.trim().toLowerCase() == name.toLowerCase()) {
+        return c.categoryPk;
+      }
+    }
+    final int count = (await database.getTotalCountOfCategories()).first ?? 0;
+    final int rowId = await database.createOrUpdateCategory(
+      TransactionCategory(
+        categoryPk: "-1",
+        name: name,
+        colour: null,
+        iconName: iconName,
+        dateCreated: DateTime.now(),
+        dateTimeModified: null,
+        order: count,
+        income: false,
+      ),
+      insert: true,
+      updateSharedEntry: false,
+    );
+    return (await database.getCategoryFromRowId(rowId)).categoryPk;
+  }
+
+  @override
+  Future<String> ensureOwnTransferCategory() async =>
+      (await initializeBalanceCorrectionCategory()).categoryPk;
+
+  @override
+  Future<bool> setCategory(String pk, String categoryPk) async {
+    final Transaction? t = await database.tryGetTransactionFromPk(pk);
+    if (t == null) return false;
+    if (t.categoryFk == categoryPk) return true;
+    await database.createOrUpdateTransaction(
+      t.copyWith(categoryFk: categoryPk),
+      originalTransaction: t,
+      updateSharedEntry: false,
+    );
+    return true;
   }
 
   @override
