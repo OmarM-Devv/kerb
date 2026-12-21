@@ -1,5 +1,6 @@
 // Kerb: all calculations use pence and half-open, local calendar cycles.
 import 'dart:math' as math;
+import 'package:budget/kerb/bills/bills.dart';
 import 'package:budget/kerb/caps/caps_math.dart';
 import 'package:budget/kerb/food/food.dart';
 import 'package:budget/kerb/payday/dates.dart';
@@ -117,9 +118,15 @@ class CycleReport {
 /// answer isn't evidence that a payment stopped.
 class Forecast {
   Forecast(this.settings, this.caps, this.weekly, List<Entry> data,
-      FoodRules rules, DateTime now, Map<String, dynamic> choices)
-      : period = currentPayPeriod(settings, now) {
-    final previous = currentPayPeriod(settings, addDays(period.start, -1));
+      FoodRules rules, DateTime now, Map<String, dynamic> choices,
+      {DateRange? payPeriod, this.listedUnpaid = 0})
+      : period = payPeriod ?? currentPayPeriod(settings, now) {
+    // The scheduled payday this cycle belongs to; period.start is earlier
+    // when pay landed early.
+    final scheduled = currentPayPeriod(settings, addDays(period.end, -1)).start;
+    paidEarly = period.start.isBefore(scheduled);
+    final previous = DateRange(
+        currentPayPeriod(settings, addDays(scheduled, -1)).start, period.start);
     final rows = data.where((e) => !e.when.isAfter(now)).toList();
     report = CycleReport(previous, rows, rules, weekly, choices);
     final since = DateTime(now.year, now.month - 11);
@@ -171,10 +178,15 @@ class Forecast {
   final int weekly;
   final DateRange period;
   late final CycleReport report;
+  late final bool paidEarly;
   int subscriptions = 0;
   late final int bills, unpaid;
+
+  /// Commitments he listed himself that are still to be paid this cycle.
+  final int listedUnpaid;
+  int get billsHeld => billsToHold(detected: unpaid, listed: listedUnpaid);
   late final PayPlan current = forPeriod(period);
-  int get extraHeld => current.savings + unpaid;
+  int get extraHeld => current.savings + billsHeld;
 
   PayPlan forPeriod(DateRange cycle) => PayPlan(
       period: cycle,
@@ -187,7 +199,8 @@ class Forecast {
       everyday: (everydayPerDay * cycle.lengthInDays).ceil(),
       everydayCycles: everydayCycles);
   List<PayPlan> upcoming(int count) => [
-        for (final start in upcomingPaydays(settings, period.start, count))
+        for (final start
+            in upcomingPaydays(settings, addDays(period.end, -1), count))
           forPeriod(currentPayPeriod(settings, start))
       ];
 }
@@ -212,7 +225,8 @@ class ReminderSchedule {
     final plans = next == null
         ? <PayPlan>[]
         : [
-            if (next.period.key == isoDate(now)) next.current,
+            // Early pay counts as payday even if Kerb only sees it days later.
+            if (next.period.key == isoDate(now) || next.paidEarly) next.current,
             ...next.upcoming(4)
           ];
     for (final item in old.entries) {

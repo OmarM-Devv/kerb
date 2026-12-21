@@ -21,6 +21,7 @@ KerbTxn kerbTxnFromTransaction(Transaction t, [Set<String>? incomeCategories]) =
           t.type == TransactionSpecialType.credit ||
           t.type == TransactionSpecialType.debt,
       incomeCategory: incomeCategories?.contains(t.categoryFk),
+      name: t.name,
     );
 
 Future<Set<String>> _incomeCategoryPks() async => {
