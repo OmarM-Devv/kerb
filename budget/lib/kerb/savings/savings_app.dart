@@ -1,12 +1,19 @@
 import 'dart:async';
+import 'package:budget/kerb/bills/bills.dart';
+import 'package:budget/kerb/bills/bills_store.dart';
 import 'package:budget/kerb/caps/caps_store.dart';
+import 'package:budget/kerb/emergency/emergency.dart';
 import 'package:budget/kerb/food/food.dart';
 import 'package:budget/kerb/food/reminders.dart';
 import 'package:budget/kerb/kerb_store.dart';
 import 'package:budget/kerb/monzo/monzo_app.dart';
+import 'package:budget/kerb/monzo/monzo_models.dart';
 import 'package:budget/kerb/monzo/monzo_service.dart';
 import 'package:budget/kerb/payday/dates.dart';
+import 'package:budget/kerb/payday/db_sources.dart';
+import 'package:budget/kerb/payday/last_balance.dart';
 import 'package:budget/kerb/payday/money.dart';
+import 'package:budget/kerb/payday/payday_math.dart';
 import 'package:budget/kerb/payday/payday_store.dart';
 import 'package:budget/kerb/review/data.dart';
 import 'package:budget/kerb/review/review.dart';
@@ -20,8 +27,16 @@ final savings = SavingsMonitor();
 
 class SavingsMonitor extends ChangeNotifier {
   Forecast? forecast;
+
+  /// Commitments due this pay period; null until payday is set up.
+  BillPlan? bills;
+  Shortfall? shortfall;
   Targets targets = const Targets();
-  int? _pots;
+  FundSettings? _fund;
+  Pace _pace = const Pace(0, 0);
+
+  /// Active pots, in memory only; null when they can't be read.
+  List<MonzoPot>? potList;
   bool loadingPots = false,
       potError = false,
       loaded = false,
@@ -29,8 +44,22 @@ class SavingsMonitor extends ChangeNotifier {
   int _generation = 0;
   bool _listening = false;
   KerbStore get store => KerbStore.instance;
+
+  /// Null until he sets a target.
+  FundProgress? get fund => _fund == null
+      ? null
+      : FundProgress(_fund!, potList, _pace, DateTime.now());
+
+  /// The general goal. The emergency fund comes first: pot money it uses
+  /// isn't counted again here.
   GoalProgress get goal => GoalProgress(
-      target: targets.goal, other: targets.other, pots: _pots, by: targets.by);
+      target: targets.goal,
+      other: targets.other,
+      pots: potList == null
+          ? null
+          : potList!.fold<int>(0, (n, p) => n + p.balancePence) -
+              (fund?.potsUsed ?? 0),
+      by: targets.by);
 
   /// The selected account's pot total is held in memory only. Refresh even
   /// during the ten-minute transaction throttle when returning from Monzo.
@@ -45,18 +74,22 @@ class SavingsMonitor extends ChangeNotifier {
     loadingPots = status.isConnected;
     potError = false;
     if (!status.isConnected) {
-      _pots = null;
+      potList = null;
       notifyListeners();
       return;
     }
     notifyListeners();
     try {
+      final before = fund?.left;
       final pots = await monzoService.pots();
-      if (generation == _generation)
-        _pots = pots.fold<int>(0, (n, p) => n + p.balancePence);
+      if (generation == _generation) {
+        potList = pots;
+        // Payday reminders say how much still goes to the fund.
+        if (fund?.left != before) kerbBudgetSettingsChanged.value++;
+      }
     } catch (_) {
       if (generation == _generation) {
-        _pots = null;
+        potList = null;
         potError = true;
       }
     } finally {
@@ -72,10 +105,27 @@ class SavingsMonitor extends ChangeNotifier {
   Future<void> update(
       List<Entry> rows, FoodRules rules, Targets config, DateTime now) async {
     final settings = await PaydayStore().load();
-    final next = settings == null || !settings.isConfigured
-        ? null
-        : Forecast(settings, await CapsStore().loadCaps(), config.food, rows,
-            rules, now, await store.getJson(choicesKey) ?? {});
+    Forecast? next;
+    BillPlan? plan;
+    Shortfall? short;
+    if (settings != null && settings.isConfigured) {
+      final txns = await const DbKerbSources()
+          .getRange(budgetFetchRange(settings, now));
+      final period = budgetPayPeriod(settings, txns, now);
+      plan = BillPlan(await BillsStore(store).load(), txns, period, now);
+      next = Forecast(settings, await CapsStore().loadCaps(), config.food,
+          rows, rules, now, await store.getJson(choicesKey) ?? {},
+          payPeriod: period, listedUnpaid: plan.unpaidPence);
+      final balance = await LastBalance.load(store, now);
+      if (balance != null) {
+        short = plan.shortfall(
+            ((balance.availableNow(txns) - settings.setAside) * 100).round());
+      }
+    }
+    _fund = await FundSettings.load(store);
+    _pace = Pace.from(rows, now);
+    bills = plan;
+    shortfall = short;
     targets = config;
     forecast = next;
     loaded = true;
@@ -113,7 +163,8 @@ class SavingsMonitor extends ChangeNotifier {
   Future<void> _reminders(Forecast? next, DateTime now) async {
     final old = await store.getJson(_scheduleKey) ?? {};
     final reminders = ReminderSchedule(next, now, old);
-    final signature = reminders.records.toString();
+    final fundLeft = fund?.left ?? 0;
+    final signature = '${reminders.records}$fundLeft';
     if (_lastSchedule == signature) return;
     for (final date in reminders.cancel) {
       await flutterLocalNotificationsPlugin.cancel(_id(date));
@@ -124,12 +175,15 @@ class SavingsMonitor extends ChangeNotifier {
           _id(start),
           reminderTime(start),
           'Payday',
-          paydayMessage(plan, formatGbpCompact),
+          paydayMessage(plan, formatGbpCompact, fundLeft: fundLeft),
           'kerbPayday/${plan.period.key}');
     }
     if (reminders.immediate case final PayPlan plan) {
-      await flutterLocalNotificationsPlugin.show(_id(plan.period.start),
-          'Payday', paydayMessage(plan, formatGbpCompact), reminderDetails,
+      await flutterLocalNotificationsPlugin.show(
+          _id(plan.period.start),
+          'Payday',
+          paydayMessage(plan, formatGbpCompact, fundLeft: fundLeft),
+          reminderDetails,
           payload: 'kerbPayday/${plan.period.key}');
     }
     await store.setJson(_scheduleKey, reminders.records);

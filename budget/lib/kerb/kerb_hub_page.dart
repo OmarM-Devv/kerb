@@ -1,6 +1,8 @@
 // Kerb: entry point for everything Kerb adds on top of Cashew.
 // Opened from Settings > "Kerb". Each feature owns its own page.
 
+import 'package:budget/kerb/bills/bills_page.dart';
+import 'package:budget/kerb/emergency/emergency_page.dart';
 import 'package:budget/kerb/food/food_card.dart';
 import 'package:budget/kerb/savings/savings_page.dart';
 import 'package:budget/kerb/kerb_startup.dart';
@@ -63,8 +65,10 @@ class _HubState extends State<KerbHubPage> {
       dragDownToDismiss: !widget.dashboard,
       listWidgets: [
         if (widget.dashboard) const FoodCard(),
+        const KerbFundCard(),
         const SavingsCard(),
         if (widget.dashboard) const KerbHomeSummary(),
+        if (widget.dashboard) const KerbBillsCard(),
         const SettingsContainerOpenPage(
             openPage: ReviewPage(),
             title: 'Review',
@@ -87,6 +91,12 @@ class _HubState extends State<KerbHubPage> {
           title: "Payday budget",
           description: "Payday, expected income and overtime",
           icon: Icons.event_available_rounded,
+        ),
+        const SettingsContainerOpenPage(
+          openPage: BillsPage(),
+          title: "Bills",
+          description: "Rent and other fixed payments before payday",
+          icon: Icons.receipt_long_rounded,
         ),
         const SettingsContainerOpenPage(
           openPage: CapsPage(),
