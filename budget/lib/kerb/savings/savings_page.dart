@@ -206,6 +206,9 @@ class _SavingsPageState extends State<SavingsPage> {
                   if (f != null) ...[
                     Text('Save ${_money(f.current.savings)} this cycle',
                         style: theme.textTheme.headlineSmall),
+                    if (f.current.savings > 0 && (savings.fund?.left ?? 0) > 0)
+                      Text(
+                          'Goes to ${savingsDestination(f.current.savings, savings.fund!.left, formatGbpCompact)}'),
                     Text('Next payday · ${formatShortDate(f.period.end)}'),
                     ExpansionTile(
                         title: const Text('How it adds up'),

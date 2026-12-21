@@ -208,14 +208,24 @@ class Forecast {
 DateTime reminderTime(DateTime payday) =>
     DateTime(payday.year, payday.month, payday.day, 9);
 
-String paydayMessage(PayPlan plan, String Function(double) money) {
+/// [fundLeft] is what the emergency fund still needs; it is filled first.
+String paydayMessage(PayPlan plan, String Function(double) money,
+    {int fundLeft = 0}) {
   if (!plan.hasHistory) {
     return 'Payday. Kerb needs one full pay cycle of history before it suggests a savings amount.';
   }
   if (plan.savings == 0) {
     return 'No spare income planned this cycle. Check your bills and limits.';
   }
-  return 'Move ${money(plan.savings / 100)} to savings now. Check your pay and bills first.';
+  return 'Move ${money(plan.savings / 100)} to ${savingsDestination(plan.savings, fundLeft, money)} now. Check your pay and bills first.';
+}
+
+/// Where a payday transfer goes: the emergency fund until it is full.
+String savingsDestination(
+    int savings, int fundLeft, String Function(double) money) {
+  if (fundLeft <= 0) return 'savings';
+  if (savings <= fundLeft) return 'your emergency fund';
+  return 'savings (${money(fundLeft / 100)} of it fills your emergency fund)';
 }
 
 /// Rebuild future reminders when settings change. Keep delivered breakdowns
