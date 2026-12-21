@@ -152,7 +152,7 @@ DateRange coveringRange(Iterable<CategoryCap> caps, DateTime now,
     {PaydaySettings? payday}) {
   DateRange range = monthContaining(now).union(weekContaining(now));
   if (payday != null && payday.isValid) {
-    range = range.union(currentPayPeriod(payday, now));
+    range = range.union(budgetFetchRange(payday, now));
   }
   return range;
 }

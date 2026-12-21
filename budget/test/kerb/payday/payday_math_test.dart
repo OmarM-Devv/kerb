@@ -312,4 +312,72 @@ void main() {
     expect(const PaydaySettings().weekendToPreviousFriday, isTrue);
     expect(const PaydaySettings().countOvertime, isFalse);
   });
+
+  group('early pay', () {
+    // Regression: payday on the 28th is moved back to Thu 24/12/2026 (25th
+    // and 28th are bank holidays), but December pay can land earlier still.
+    // Kerb budgeted it as arriving on the 24th: spending from it before then
+    // was charged to the old period, and from the 24th it budgeted the full
+    // pay again for the new period.
+    const s = PaydaySettings(expectedIncome: 2000);
+    KerbTxn pay(DateTime d, {double amount = 2000, bool? income = true}) =>
+        KerbTxn(id: 'pay-$d', amount: amount, date: d, categoryPk: '11',
+            incomeCategory: income);
+    KerbTxn spend(String id, DateTime d, double a) =>
+        KerbTxn(id: id, amount: -a, date: d, categoryPk: '3');
+
+    final txns = [
+      pay(DateTime(2026, 11, 27, 6)), // November pay, on time
+      spend('nov', DateTime(2026, 12, 1), 300),
+      pay(DateTime(2026, 12, 18, 6)), // December pay, early
+      spend('rent', DateTime(2026, 12, 20), 900),
+      spend('food', DateTime(2026, 12, 23), 100),
+    ];
+
+    test('before the scheduled payday, the new period starts when pay landed',
+        () {
+      final now = DateTime(2026, 12, 21, 12);
+      final r = computeSafeToSpend(
+          s, txns.where((t) => t.date.isBefore(now)), now);
+      expect(r.period, DateRange(DateTime(2026, 12, 18), DateTime(2027, 1, 28)));
+      expect(r.spent, 900);
+      expect(r.remaining, 1100);
+      expect(r.daysLeft, 38);
+    });
+
+    test('after the scheduled payday, earlier spending from that pay still counts',
+        () {
+      final r = computeSafeToSpend(s, txns, DateTime(2026, 12, 29, 12));
+      expect(r.period.start, DateTime(2026, 12, 18));
+      expect(r.period.end, DateTime(2027, 1, 28));
+      expect(r.spent, 1000);
+      expect(r.remaining, 1000);
+    });
+
+    test('pay on time, a big gift in Transfers, or a small refund change nothing',
+        () {
+      final onTime = computeSafeToSpend(
+          s, [pay(DateTime(2026, 12, 24, 6))], DateTime(2026, 12, 21, 12));
+      expect(onTime.period,
+          DateRange(DateTime(2026, 11, 27), DateTime(2026, 12, 24)));
+      final gift = computeSafeToSpend(
+          s,
+          [pay(DateTime(2026, 12, 19), amount: 3000, income: false)],
+          DateTime(2026, 12, 21, 12));
+      expect(gift.period.start, DateTime(2026, 11, 27));
+      final refund = computeSafeToSpend(
+          s, [pay(DateTime(2026, 12, 19), amount: 40)], DateTime(2026, 12, 21, 12));
+      expect(refund.period.start, DateTime(2026, 11, 27));
+      // More than the window early is not this payday's pay.
+      final tooEarly = computeSafeToSpend(
+          s, [pay(DateTime(2026, 12, 10))], DateTime(2026, 12, 21, 12));
+      expect(tooEarly.period.start, DateTime(2026, 11, 27));
+    });
+
+    test('the fetch range reaches far enough back to see early pay', () {
+      final r = budgetFetchRange(s, DateTime(2026, 12, 29));
+      expect(r.contains(DateTime(2026, 12, 18)), isTrue);
+      expect(r.contains(DateTime(2027, 1, 27)), isTrue);
+    });
+  });
 }

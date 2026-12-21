@@ -306,6 +306,56 @@ class SafeToSpend {
 
 int _pence(double v) => (v * 100).round();
 
+/// How early pay can land before the scheduled payday and still count as
+/// that payday's pay (Christmas, bank holidays, employers paying on Friday).
+const int earlyPayWindowDays = 10;
+
+/// The date pay for [payday] actually landed, if it came early: the first
+/// income of at least half the expected base pay, in an income category (not
+/// a gift in Transfers), in the [earlyPayWindowDays] before [payday], and not
+/// after [today].
+DateTime? _earlyPayFor(DateTime payday, PaydaySettings s,
+    Iterable<KerbTxn> txns, DateTime today) {
+  final double threshold = s.expectedIncome / 2;
+  if (threshold <= 0) return null;
+  DateTime? first;
+  for (final KerbTxn t in txns) {
+    if (t.isTransfer || t.incomeCategory == false || t.amount < threshold) {
+      continue;
+    }
+    final DateTime d = dateOnly(t.date.isUtc ? t.date.toLocal() : t.date);
+    final int before = daysBetween(d, payday);
+    if (before <= 0 || before > earlyPayWindowDays) continue;
+    if (d.isAfter(today)) continue;
+    if (first == null || d.isBefore(first)) first = d;
+  }
+  return first;
+}
+
+/// The pay period the budget should use: the scheduled one, except that it
+/// starts on the day pay actually landed when it came early. Without this, an
+/// early December pay was budgeted as if it arrived on the scheduled date,
+/// so spending from it before then was charged to the old period.
+DateRange budgetPayPeriod(
+    PaydaySettings s, Iterable<KerbTxn> txns, DateTime now) {
+  final DateTime today = dateOnly(now);
+  final DateRange scheduled = currentPayPeriod(s, today);
+  final DateTime? nextEarly = _earlyPayFor(scheduled.end, s, txns, today);
+  if (nextEarly != null) {
+    return DateRange(nextEarly, nextPayday(s, scheduled.end));
+  }
+  final DateTime? thisEarly = _earlyPayFor(scheduled.start, s, txns, today);
+  if (thisEarly != null) return DateRange(thisEarly, scheduled.end);
+  return scheduled;
+}
+
+/// Transactions to load so [budgetPayPeriod] can see early pay.
+DateRange budgetFetchRange(PaydaySettings s, DateTime now) {
+  final DateRange scheduled = currentPayPeriod(s, now);
+  return DateRange(addDays(scheduled.start, -earlyPayWindowDays),
+      nextPayday(s, scheduled.end));
+}
+
 /// Rounds down to the penny, so "safe" never overstates.
 double _roundDown(double v) => (v * 100 + 1e-6).floorToDouble() / 100;
 
@@ -314,7 +364,7 @@ double _roundDown(double v) => (v * 100 + 1e-6).floorToDouble() / 100;
 SafeToSpend computeSafeToSpend(
     PaydaySettings s, Iterable<KerbTxn> txns, DateTime now,{int heldPence=0}) {
   final DateTime today = dateOnly(now);
-  final DateRange period = currentPayPeriod(s, today);
+  final DateRange period = budgetPayPeriod(s, txns, today);
   double spent = 0;
   double spentToday = 0;
   double actualIncome = 0;
