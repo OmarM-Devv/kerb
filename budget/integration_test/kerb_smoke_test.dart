@@ -9,6 +9,7 @@
 
 import 'dart:ui' as ui;
 
+import 'package:budget/database/tables.dart';
 import 'package:budget/kerb/categorise/categoriser.dart';
 import 'package:budget/kerb/kerb_store.dart';
 import 'package:budget/kerb/monzo/cashew_monzo_ledger.dart';
@@ -17,8 +18,12 @@ import 'package:budget/kerb/monzo/monzo_app.dart';
 import 'package:budget/kerb/monzo/monzo_service.dart';
 import 'package:budget/kerb/monzo/monzo_sync.dart';
 import 'package:budget/kerb/monzo/secret_store.dart';
+import 'package:budget/kerb/payday/dates.dart';
+import 'package:budget/kerb/payday/db_sources.dart';
 import 'package:budget/kerb/payday/payday_math.dart';
+import 'package:budget/kerb/payday/payday_service.dart';
 import 'package:budget/kerb/payday/payday_store.dart';
+import 'package:budget/struct/databaseGlobal.dart';
 import 'package:budget/main.dart' as app;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -29,6 +34,12 @@ import '../test/kerb/monzo/fake_monzo.dart';
 
 final List<String> problems = [];
 
+/// Invented account holder: transfers to this name are moves between their
+/// own accounts, not spending.
+const String fakeOwnerName = "Testy Mcfakeface";
+const PaydaySettings fakePayday = PaydaySettings(expectedIncome: 1500);
+bool earlyPaySeeded = false;
+
 /// Invented history: ~6 months of typical UK spending. Every name and
 /// amount here is made up.
 void seed(FakeMonzo fake) {
@@ -37,19 +48,23 @@ void seed(FakeMonzo fake) {
       .subtract(const Duration(days: 180));
   int n = 0;
   void add(DateTime t, int pence, String merchant, String category,
-      {Map<String, dynamic>? metadata, String? decline, bool income = false}) {
+      {Map<String, dynamic>? metadata,
+      String? decline,
+      bool income = false,
+      bool transfer = false}) {
     if (!t.isBefore(end)) return;
     n++;
     fake.addTx(fakeTx(
       "tx_FAKE${n.toString().padLeft(5, "0")}",
       t,
       pence,
-      merchant: income || metadata != null ? null : merchant,
+      merchant:
+          income || transfer || metadata != null ? null : merchant,
       description: merchant.toUpperCase(),
       category: category,
       metadata: metadata,
       declineReason: decline,
-      counterparty: income ? {"name": merchant} : null,
+      counterparty: income || transfer ? {"name": merchant} : null,
     ));
   }
 
@@ -60,6 +75,16 @@ void seed(FakeMonzo fake) {
           "income", income: true);
       add(day.add(const Duration(hours: 9)), -10000, "pot_FAKE1", "savings",
           metadata: {"pot_id": "pot_FAKE1"});
+    }
+    if (day.day == 1) {
+      add(day.add(const Duration(hours: 9)), -45000, "Fake Landlord",
+          "transfers", transfer: true);
+      add(day.add(const Duration(hours: 10)), -20000, fakeOwnerName,
+          "transfers", transfer: true);
+    }
+    if (day.day == 15) {
+      add(day.add(const Duration(hours: 12)), 2000, "Fake Friend", "transfers",
+          transfer: true);
     }
     if (day.day == 3) {
       add(day.add(const Duration(hours: 6)), -1099, "Netflix", "entertainment");
@@ -87,6 +112,16 @@ void seed(FakeMonzo fake) {
           decline: "INSUFFICIENT_FUNDS");
     }
     day = day.add(const Duration(days: 1));
+  }
+
+  // The next pay lands early (as before Christmas): 3 days ago, when that is
+  // within the 10 days before the scheduled payday.
+  final DateTime earlyPay = end.subtract(const Duration(days: 3));
+  final DateTime scheduled = nextPayday(fakePayday, DateTime.now());
+  final int before = daysBetween(dateOnly(earlyPay.toLocal()), scheduled);
+  earlyPaySeeded = before > 0 && before <= earlyPayWindowDays;
+  if (earlyPaySeeded) {
+    add(earlyPay, 150000, "Fake Employer Ltd", "income", income: true);
   }
 }
 
@@ -148,6 +183,10 @@ void main() {
 
   testWidgets("Kerb walkthrough with fake Monzo data", (tester) async {
     final FakeMonzo fake = FakeMonzo(now: DateTime.now().toUtc());
+    fake.accounts.first["owners"] = [
+      {"user_id": fakeUserId, "preferred_name": fakeOwnerName}
+    ];
+    fake.balancePence = 145000;
     seed(fake);
     final InMemorySecretStore secrets = InMemorySecretStore();
     await fake.connect(secrets);
@@ -185,7 +224,7 @@ void main() {
 
     // Payday on the 28th with invented expected pay, then the fake Monzo
     // approval and full-history import through the real sync code.
-    await PaydayStore().save(const PaydaySettings(expectedIncome: 1500));
+    await PaydayStore().save(fakePayday);
     final bool imported = await tester.runAsync(
             () => service.waitForApprovalAndImport()) ??
         false;
@@ -204,14 +243,71 @@ void main() {
     } catch (_) {}
     await shot(tester, "09-kerb-tab-bottom");
 
-    for (final String label in ["Review", "Transactions", "Home"]) {
-      // Only record what is reachable; failures are listed, not fatal.
-      if (find.text(label).evaluate().isNotEmpty) {
-        await tapText(tester, label);
-        await shot(tester, "10-${label.toLowerCase()}");
-        break;
-      }
+    // What the app really stored: which category each fake payee went to,
+    // and the budget the card is drawn from.
+    final List<TransactionCategory> cats =
+        await database.getAllCategories(includeSubCategories: true);
+    final Map<String, String> catNames = {
+      for (final c in cats) c.categoryPk: c.name
+    };
+    for (final (String payee, String expected) in [
+      ("Fake Landlord", "Transfers"),
+      ("Fake Friend", "Transfers"),
+      (fakeOwnerName, catNames["0"] ?? "balance correction (0)"),
+    ]) {
+      final List<Transaction> rows = await (database
+              .select(database.transactions)
+            ..where((t) => t.name.equals(payee)))
+          .get();
+      final Set<String?> got = {for (final t in rows) catNames[t.categoryFk]};
+      problems.add("$payee: ${rows.length} rows in $got");
+      expect(rows, isNotEmpty, reason: payee);
+      expect(got, {expected}, reason: payee);
     }
+    Future<SafeToSpend> budgetNow() async =>
+        (await loadSafeToSpend(txns: const DbKerbSources()))!;
+    final SafeToSpend b = await budgetNow();
+    problems.add("early pay seeded: $earlyPaySeeded; period "
+        "${isoDate(b.period.start)} to ${isoDate(b.period.end)}; budget "
+        "${b.budget.toStringAsFixed(2)}, spent ${b.spent.toStringAsFixed(2)}, "
+        "safe today ${b.safeToSpendToday}, "
+        "limited by balance: ${b.limitedByBalance}");
+    expect(b.isOverspent, isFalse);
+    expect(b.safeToSpendToday, greaterThan(0));
+    if (earlyPaySeeded) {
+      expect(b.period.start,
+          dateOnly(DateTime.now().subtract(const Duration(days: 3))));
+    }
+
+    // Review: transfers should be listed as "Transfers".
+    if (await tapText(tester, "Review")) {
+      await shot(tester, "10-review");
+      await tapText(tester, "Categories");
+      try {
+        await tester.scrollUntilVisible(find.text("Transfers"), 200,
+            scrollable: find.byType(Scrollable).first, maxScrolls: 15);
+      } catch (_) {
+        problems.add("Transfers not visible in Review > Categories");
+      }
+      await shot(tester, "11-review-categories");
+      await tapText(tester, "Transfers");
+      await shot(tester, "12-review-transfers");
+      await tester.pageBack();
+      await settle(tester);
+      await tester.pageBack();
+      await settle(tester);
+    }
+
+    // Almost nothing left in the account: safe to spend must follow it down.
+    fake.balancePence = 5000;
+    await tester.runAsync(() => service.syncNow());
+    await settle(tester, 4);
+    final SafeToSpend low = await budgetNow();
+    problems.add("low balance: safe today ${low.safeToSpendToday}, "
+        "limited by balance: ${low.limitedByBalance}");
+    expect(low.safeToSpendToday, lessThan(b.safeToSpendToday));
+    expect(low.limitedByBalance, isTrue);
+    await shot(tester, "13-low-balance");
 
     // Surface any Flutter errors (overflows, exceptions) in the log.
     final dynamic exception = tester.takeException();
