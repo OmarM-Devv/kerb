@@ -133,7 +133,16 @@ class _SavingsPageState extends State<SavingsPage> {
         _line('Bills', -p.bills),
         _line('Likely subscriptions', -p.subscriptions),
         _line('Additional reserve', -p.reserve),
-        _line('Category caps', -p.caps),
+        if (!p.hasHistory)
+          const Text('Not enough history yet: Kerb needs one full pay cycle '
+              'of transactions to know your everyday spending.')
+        else
+          _line(
+              p.everyday >= p.caps
+                  ? 'Everyday spending · average of last ${p.everydayCycles} '
+                      'pay cycle${p.everydayCycles == 1 ? '' : 's'}'
+                  : 'Category caps',
+              -p.living),
         _line('Food out · ${_money(p.weekly)} × ${p.period.lengthInDays}/7',
             -p.food),
         const Divider(),
