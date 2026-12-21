@@ -20,6 +20,8 @@ class MonzoSyncState {
     this.lastTransactionAt,
     this.importedCount = 0,
     this.walletPk,
+    this.transfersCategoryPk,
+    this.transfersMigrated = false,
     this.lastError,
   });
 
@@ -46,6 +48,13 @@ class MonzoSyncState {
   int importedCount;
   String? walletPk;
 
+  /// The "Transfers" category Kerb created for Monzo `transfers`.
+  String? transfersCategoryPk;
+
+  /// Transfers imported before that category existed have been moved out
+  /// of Shopping.
+  bool transfersMigrated;
+
   /// Short, non-sensitive description of the last failure.
   String? lastError;
 
@@ -62,6 +71,8 @@ class MonzoSyncState {
       lastTransactionAt: _time(j["lastTransactionAt"]),
       importedCount: (j["importedCount"] as num?)?.toInt() ?? 0,
       walletPk: j["walletPk"] as String?,
+      transfersCategoryPk: j["transfersCategoryPk"] as String?,
+      transfersMigrated: j["transfersMigrated"] == true,
       lastError: j["lastError"] as String?,
     );
   }
@@ -79,6 +90,9 @@ class MonzoSyncState {
           "lastTransactionAt": lastTransactionAt!.toUtc().toIso8601String(),
         "importedCount": importedCount,
         if (walletPk != null) "walletPk": walletPk,
+        if (transfersCategoryPk != null)
+          "transfersCategoryPk": transfersCategoryPk,
+        if (transfersMigrated) "transfersMigrated": true,
         if (lastError != null) "lastError": lastError,
       });
 }

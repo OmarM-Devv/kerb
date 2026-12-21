@@ -15,6 +15,9 @@
 //     income) is imported into the "Monzo" wallet, pence -> pounds, sign kept;
 //   * a Monzo transaction matching an Apple Pay log already in the app is
 //     linked to it instead of inserted (nothing counts twice);
+//   * Monzo `transfers` (rent, money to family, payments to people) go to a
+//     "Transfers" category Kerb creates, not Shopping, unless Omar has
+//     taught it a category for that payee;
 //   * Monzo id -> transactionPk and the category Kerb assigned are kept in
 //     KerbStore; if Omar re-categorises an imported transaction, the next
 //     sync teaches the categoriser that merchant's new category.
@@ -36,6 +39,9 @@ class MonzoSyncResult {
   int skipped = 0;
   int learned = 0;
   int fetched = 0;
+
+  /// Earlier imports moved from Shopping to Transfers.
+  int recategorised = 0;
   bool fullHistory = false;
 
   /// Full history was wanted but only ~90 days were available.
@@ -128,6 +134,11 @@ class MonzoSync {
 
     // Learn from Omar's re-categorisations before importing anything new.
     result.learned = await learnCorrections();
+    if (!state.transfersMigrated) {
+      result.recategorised = await _moveOldTransfers(state);
+      state.transfersMigrated = true;
+      await state.save(store);
+    }
 
     final DateTime floor = now.subtract(incrementalLimit);
     final bool wantFull = forceFull || !state.fullHistoryDone;
@@ -342,7 +353,7 @@ class MonzoSync {
       return;
     }
 
-    final String categoryPk = await _categoryFor(t, ctx.categories);
+    final String categoryPk = await _categoryFor(t, ctx);
     final String pk = await ledger.insertTransaction(
       name: t.title,
       amount: t.amount,
@@ -381,8 +392,52 @@ class MonzoSync {
     return false;
   }
 
-  Future<String> _categoryFor(
-      MonzoTransaction t, List<LedgerCategory> categories) async {
+  static const String transfersName = "Transfers";
+  static const String transfersIcon = "exchange-arrows.png";
+
+  Future<String> _transfersCategory(MonzoSyncState state,
+      [List<LedgerCategory>? categories]) async {
+    final String pk = await ledger.ensureExpenseCategory(
+        transfersName, transfersIcon,
+        knownPk: state.transfersCategoryPk);
+    state.transfersCategoryPk = pk;
+    if (categories != null && !categories.any((c) => c.pk == pk)) {
+      categories.add(LedgerCategory(pk: pk, income: false));
+    }
+    return pk;
+  }
+
+  /// Transfers imported before the Transfers category existed landed in
+  /// Shopping (or the first expense category). Move the ones Omar hasn't
+  /// re-categorised himself.
+  Future<int> _moveOldTransfers(MonzoSyncState state) {
+    return withMonzoImportsLock(() async {
+      final MonzoImportMap map = await MonzoImportMap.load(store);
+      String? pk;
+      int moved = 0;
+      for (final MonzoImportRecord r in map.records.values) {
+        if (r.deleted || r.sourceCategory != "transfers") continue;
+        if (await categoriser.learnedCategoryPk(r.merchant) != null) continue;
+        pk ??= await _transfersCategory(state);
+        if (r.categoryPk == pk) continue;
+        if (await ledger.setCategory(r.pk, pk)) {
+          r.categoryPk = pk;
+          moved++;
+        } else {
+          r.deleted = true;
+        }
+      }
+      await map.save(store);
+      return moved;
+    });
+  }
+
+  Future<String> _categoryFor(MonzoTransaction t, _Context ctx) async {
+    final List<LedgerCategory> categories = ctx.categories;
+    if (t.category == "transfers" &&
+        await categoriser.learnedCategoryPk(t.title) == null) {
+      return _transfersCategory(ctx.state, categories);
+    }
     final Set<String> pks = {for (final c in categories) c.pk};
     final Set<String> incomePks = {
       for (final c in categories)
