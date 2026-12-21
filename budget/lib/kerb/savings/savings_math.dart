@@ -41,12 +41,28 @@ class PayPlan {
       required this.subscriptions,
       required this.reserve,
       required this.caps,
-      required this.weekly});
+      required this.weekly,
+      this.everyday = 0,
+      this.everydayCycles = 0});
   final DateRange period;
   final int income, bills, subscriptions, reserve, caps, weekly;
+
+  /// Typical spending this cycle on everything that is not a bill, a
+  /// subscription or food out (groceries, transport, shopping, rent paid by
+  /// transfer...), from the average of recent complete pay cycles.
+  final int everyday;
+
+  /// How many complete past cycles [everyday] is based on. With none, Kerb
+  /// cannot know what he needs to live on, so it never suggests saving.
+  final int everydayCycles;
   int get food => weeklyAllowance(weekly, period);
-  int get balance => income - bills - subscriptions - reserve - caps - food;
-  int get savings => math.max(0, balance);
+
+  /// Caps limit some everyday categories, so they are part of everyday
+  /// spending, not on top of it: reserve whichever is larger.
+  int get living => math.max(caps, everyday);
+  bool get hasHistory => everydayCycles > 0;
+  int get balance => income - bills - subscriptions - reserve - living - food;
+  int get savings => hasHistory ? math.max(0, balance) : 0;
 
   // Preserve exactly the calculation that accompanied a scheduled reminder.
   Map<String, dynamic> toJson() => {
@@ -57,7 +73,9 @@ class PayPlan {
         'subscriptions': subscriptions,
         'reserve': reserve,
         'caps': caps,
-        'weekly': weekly
+        'weekly': weekly,
+        'everyday': everyday,
+        'everydayCycles': everydayCycles
       };
   factory PayPlan.fromJson(Map<String, dynamic> j) => PayPlan(
       period: DateRange(DateTime.parse(j['start']), DateTime.parse(j['end'])),
@@ -66,7 +84,9 @@ class PayPlan {
       subscriptions: j['subscriptions'],
       reserve: j['reserve'],
       caps: j['caps'],
-      weekly: j['weekly']);
+      weekly: j['weekly'],
+      everyday: j['everyday'] ?? 0,
+      everydayCycles: j['everydayCycles'] ?? 0);
 }
 
 class CycleReport {
@@ -119,7 +139,33 @@ class Forecast {
     final paidSubscriptions =
         spend(recurring.where((e) => period.contains(e.when)));
     unpaid = bills - paid + math.max(0, subscriptions - paidSubscriptions);
+
+    // Everyday spending: average per day over up to [everydayHistory]
+    // complete cycles that lie wholly inside the imported history, so a
+    // half-imported first cycle doesn't make him look frugal.
+    final first = rows.isEmpty
+        ? null
+        : rows.map((e) => e.when).reduce((a, b) => a.isBefore(b) ? a : b);
+    int days = 0, spent = 0;
+    DateRange cycle = previous;
+    for (int i = 0; i < everydayHistory && first != null; i++) {
+      if (cycle.start.isBefore(dateOnly(first))) break;
+      days += cycle.lengthInDays;
+      spent += spend(rows.where((e) =>
+          cycle.contains(e.when) &&
+          !e.bill &&
+          !recurring.contains(e) &&
+          !rules.matches(e)));
+      everydayCycles++;
+      cycle = currentPayPeriod(settings, addDays(cycle.start, -1));
+    }
+    everydayPerDay = days == 0 ? 0 : spent / days;
   }
+
+  /// Pay cycles averaged for everyday spending.
+  static const int everydayHistory = 3;
+  int everydayCycles = 0;
+  late final double everydayPerDay;
   final PaydaySettings settings;
   final List<CategoryCap> caps;
   final int weekly;
@@ -137,7 +183,9 @@ class Forecast {
       subscriptions: subscriptions,
       reserve: _pence(settings.setAside),
       caps: capAllowance(caps, cycle),
-      weekly: weekly);
+      weekly: weekly,
+      everyday: (everydayPerDay * cycle.lengthInDays).ceil(),
+      everydayCycles: everydayCycles);
   List<PayPlan> upcoming(int count) => [
         for (final start in upcomingPaydays(settings, period.start, count))
           forPeriod(currentPayPeriod(settings, start))
@@ -148,6 +196,9 @@ DateTime reminderTime(DateTime payday) =>
     DateTime(payday.year, payday.month, payday.day, 9);
 
 String paydayMessage(PayPlan plan, String Function(double) money) {
+  if (!plan.hasHistory) {
+    return 'Payday. Kerb needs one full pay cycle of history before it suggests a savings amount.';
+  }
   if (plan.savings == 0) {
     return 'No spare income planned this cycle. Check your bills and limits.';
   }

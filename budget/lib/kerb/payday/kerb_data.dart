@@ -16,6 +16,7 @@ class KerbTxn {
     required this.date,
     required this.categoryPk,
     this.isTransfer = false,
+    this.incomeCategory,
   });
 
   final String id;
@@ -30,6 +31,10 @@ class KerbTxn {
   /// Transfers between accounts, balance corrections and loans: never
   /// spending or income.
   final bool isTransfer;
+
+  /// Whether its category is an income category (pay), as opposed to, say,
+  /// money from family in Transfers. Null when unknown.
+  final bool? incomeCategory;
 }
 
 class CategoryInfo {

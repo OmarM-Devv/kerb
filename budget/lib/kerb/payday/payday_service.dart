@@ -4,6 +4,7 @@
 import 'package:budget/kerb/kerb_store.dart';
 import 'package:budget/kerb/savings/reserve.dart';
 import 'package:budget/kerb/payday/kerb_data.dart';
+import 'package:budget/kerb/payday/last_balance.dart';
 import 'package:budget/kerb/payday/payday_math.dart';
 import 'package:budget/kerb/payday/payday_store.dart';
 
@@ -17,8 +18,10 @@ Future<SafeToSpend?> loadSafeToSpend({
   if (settings == null || !settings.isConfigured) return null;
   final DateTime at = now ?? DateTime.now();
   final List<KerbTxn> list =
-      await txns.getRange(currentPayPeriod(settings, at));
+      await txns.getRange(budgetFetchRange(settings, at));
   final held = await readReserve(
       store ?? KerbStore.instance, currentPayPeriod(settings, at));
-  return computeSafeToSpend(settings, list, at, heldPence: held);
+  return computeSafeToSpend(settings, list, at,
+      heldPence: held,
+      balance: await LastBalance.load(store ?? KerbStore.instance, at));
 }

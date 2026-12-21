@@ -41,6 +41,19 @@ abstract class MonzoLedger {
   /// Main (non-sub) categories, in display order.
   Future<List<LedgerCategory>> mainCategories();
 
+  /// Returns the pk of the expense category named [name], creating it if
+  /// missing. [knownPk] (from a previous sync) is reused while it still
+  /// exists, so renaming it in the app does not create a second one.
+  Future<String> ensureExpenseCategory(String name, String iconName,
+      {String? knownPk});
+
+  /// Pk of Cashew's balance-correction category (created if missing). Kerb
+  /// files moves between his own accounts there; budgets ignore it.
+  Future<String> ensureOwnTransferCategory();
+
+  /// Moves an existing transaction to [categoryPk]. Returns false if missing.
+  Future<bool> setCategory(String pk, String categoryPk);
+
   /// Inserts a Monzo-sourced transaction and returns its pk.
   Future<String> insertTransaction({
     required String name,
@@ -69,7 +82,8 @@ abstract class MonzoLedger {
 /// In-memory ledger for tests.
 class InMemoryMonzoLedger implements MonzoLedger {
   InMemoryMonzoLedger({List<LedgerCategory>? categories})
-      : categories = categories ??
+      : categories = [
+          ...categories ??
             const [
               LedgerCategory(pk: "1", income: false),
               LedgerCategory(pk: "2", income: false),
@@ -78,9 +92,11 @@ class InMemoryMonzoLedger implements MonzoLedger {
               LedgerCategory(pk: "5", income: false),
               LedgerCategory(pk: "6", income: false),
               LedgerCategory(pk: "11", income: true),
-            ];
+            ],
+        ];
 
   final List<LedgerCategory> categories;
+  final Map<String, String> categoryNames = {};
   final Map<String, LedgerTransaction> transactions = {};
 
   /// pks of transactions that came from Apple Pay.
@@ -91,18 +107,6 @@ class InMemoryMonzoLedger implements MonzoLedger {
   void addApplePay(LedgerTransaction t) {
     transactions[t.pk] = t;
     applePayPks.add(t.pk);
-  }
-
-  void setCategory(String pk, String categoryPk) {
-    final LedgerTransaction t = transactions[pk]!;
-    transactions[pk] = LedgerTransaction(
-      pk: t.pk,
-      name: t.name,
-      amount: t.amount,
-      date: t.date,
-      categoryPk: categoryPk,
-      walletPk: t.walletPk,
-    );
   }
 
   @override
@@ -120,6 +124,45 @@ class InMemoryMonzoLedger implements MonzoLedger {
 
   @override
   Future<List<LedgerCategory>> mainCategories() async => categories;
+
+  bool hasOwnTransferCategory = false;
+
+  @override
+  Future<String> ensureOwnTransferCategory() async {
+    hasOwnTransferCategory = true;
+    return "0";
+  }
+
+  @override
+  Future<bool> setCategory(String pk, String categoryPk) async {
+    // No await before the write, so tests may call it without awaiting.
+    final LedgerTransaction? t = transactions[pk];
+    if (t == null) return false;
+    transactions[pk] = LedgerTransaction(
+      pk: t.pk,
+      name: t.name,
+      amount: t.amount,
+      date: t.date,
+      categoryPk: categoryPk,
+      walletPk: t.walletPk,
+    );
+    return true;
+  }
+
+  @override
+  Future<String> ensureExpenseCategory(String name, String iconName,
+      {String? knownPk}) async {
+    if (knownPk != null && categories.any((c) => c.pk == knownPk)) {
+      return knownPk;
+    }
+    for (final MapEntry<String, String> c in categoryNames.entries) {
+      if (c.value == name) return c.key;
+    }
+    final String pk = "cat-${_next++}";
+    categories.add(LedgerCategory(pk: pk, income: false));
+    categoryNames[pk] = name;
+    return pk;
+  }
 
   @override
   Future<String> insertTransaction({

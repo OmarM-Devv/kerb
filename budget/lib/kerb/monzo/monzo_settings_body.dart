@@ -2,6 +2,7 @@
 // injected MonzoService, so it is widget-tested on its own.
 
 import 'package:budget/kerb/monzo/monzo_models.dart';
+import 'package:budget/kerb/monzo/own_accounts.dart';
 import 'package:budget/kerb/monzo/monzo_service.dart';
 import 'package:flutter/material.dart';
 
@@ -17,6 +18,7 @@ class MonzoSettingsBody extends StatefulWidget {
 class _MonzoSettingsBodyState extends State<MonzoSettingsBody> {
   final TextEditingController _clientId = TextEditingController();
   final TextEditingController _clientSecret = TextEditingController();
+  final TextEditingController _ownPayees = TextEditingController();
   bool _editingCredentials = false;
   bool _busy = false;
 
@@ -29,6 +31,8 @@ class _MonzoSettingsBodyState extends State<MonzoSettingsBody> {
   }
 
   Future<void> _load() async {
+    final List<String> own = await _service.ownPayees();
+    if (mounted && _ownPayees.text.isEmpty) _ownPayees.text = own.join("\n");
     final MonzoStatus s = await _service.refreshStatus();
     if (s.isConnected && s.balance == null) {
       try {
@@ -43,6 +47,7 @@ class _MonzoSettingsBodyState extends State<MonzoSettingsBody> {
   void dispose() {
     _clientId.dispose();
     _clientSecret.dispose();
+    _ownPayees.dispose();
     super.dispose();
   }
 
@@ -156,6 +161,8 @@ class _MonzoSettingsBodyState extends State<MonzoSettingsBody> {
               ),
               const SizedBox(height: 12),
               ..._actions(status),
+              const SizedBox(height: 24),
+              ..._ownAccountFields(status),
               const SizedBox(height: 16),
               const _Explainer(),
             ],
@@ -164,6 +171,38 @@ class _MonzoSettingsBodyState extends State<MonzoSettingsBody> {
       },
     );
   }
+
+  // Kerb: transfers to his own accounts elsewhere are not spending.
+  List<Widget> _ownAccountFields(MonzoStatus status) => [
+        Text("Your accounts at other banks",
+            style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 4),
+        const Text(
+            "Money moved to these (one payee name per line, as Monzo shows "
+            "it, e.g. a bank or crypto exchange) isn't counted as spending. "
+            "Transfers to an account in your own name are spotted "
+            "automatically."),
+        const SizedBox(height: 8),
+        TextField(
+          key: const Key("monzo-own-payees"),
+          controller: _ownPayees,
+          minLines: 2,
+          maxLines: 6,
+          decoration: const InputDecoration(border: OutlineInputBorder()),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton(
+          key: const Key("monzo-own-payees-save"),
+          onPressed: _busy
+              ? null
+              : () => _run(() async {
+                    await _service
+                        .setOwnPayees(OwnAccounts.parse(_ownPayees.text));
+                    if (status.isConnected) await _service.syncNow();
+                  }),
+          child: const Text("Save accounts"),
+        ),
+      ];
 
   List<Widget> _credentialFields() => [
         Text("Your Monzo developer client",

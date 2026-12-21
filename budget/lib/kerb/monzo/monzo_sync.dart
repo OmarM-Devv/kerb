@@ -15,6 +15,12 @@
 //     income) is imported into the "Monzo" wallet, pence -> pounds, sign kept;
 //   * a Monzo transaction matching an Apple Pay log already in the app is
 //     linked to it instead of inserted (nothing counts twice);
+//   * Monzo `transfers` (rent, money to family, payments to people) go to a
+//     "Transfers" category Kerb creates, not Shopping, unless Omar has
+//     taught it a category for that payee;
+//   * money to or from his own accounts at other banks (his own name as
+//     payee, or a payee on his list) is imported into Cashew's
+//     balance-correction category, so it is never counted as spending;
 //   * Monzo id -> transactionPk and the category Kerb assigned are kept in
 //     KerbStore; if Omar re-categorises an imported transaction, the next
 //     sync teaches the categoriser that merchant's new category.
@@ -26,6 +32,7 @@ import 'package:budget/kerb/monzo/monzo_api.dart';
 import 'package:budget/kerb/monzo/monzo_dedupe.dart';
 import 'package:budget/kerb/monzo/monzo_ledger.dart';
 import 'package:budget/kerb/monzo/monzo_models.dart';
+import 'package:budget/kerb/monzo/own_accounts.dart';
 import 'package:budget/kerb/monzo/monzo_state.dart';
 import 'package:budget/kerb/monzo/secret_store.dart';
 
@@ -36,6 +43,12 @@ class MonzoSyncResult {
   int skipped = 0;
   int learned = 0;
   int fetched = 0;
+
+  /// Earlier imports moved from Shopping to Transfers.
+  int recategorised = 0;
+
+  /// Earlier imports re-filed as moves between his own accounts.
+  int ownMoved = 0;
   bool fullHistory = false;
 
   /// Full history was wanted but only ~90 days were available.
@@ -92,7 +105,8 @@ class MonzoSync {
   /// Picks the account to sync: the saved one if still open, else the first
   /// open uk_retail current account. Also returns all own account ids
   /// (for spotting transfers between his own accounts).
-  Future<(String, Set<String>)> _resolveAccount(MonzoSyncState state) async {
+  Future<(String, Set<String>, List<String>)> _resolveAccount(
+      MonzoSyncState state) async {
     final List<MonzoAccount> accounts = await api.listAccounts();
     final Set<String> own = {for (final a in accounts) a.id};
     final String? saved = await api.secrets.read(MonzoSecretKeys.accountId);
@@ -110,7 +124,7 @@ class MonzoSync {
     }
     state.accountLabel = chosen.label;
     state.accountCreated = chosen.created;
-    return (chosen.id, own);
+    return (chosen.id, own, chosen.ownerNames);
   }
 
   /// Runs one sync. [forceFull] re-pulls as much history as Monzo allows.
@@ -119,8 +133,10 @@ class MonzoSync {
     final MonzoSyncState state = await MonzoSyncState.load(store);
     final DateTime now = _now().toUtc();
 
-    final (String accountId, Set<String> ownAccounts) =
+    final (String accountId, Set<String> ownAccounts, List<String> owners) =
         await _resolveAccount(state);
+    final OwnAccounts ownExternal = OwnAccounts(
+        payees: await OwnAccounts.loadPayees(store), ownerNames: owners);
     final String? ownUserId = await api.userId();
     state.walletPk = await ledger.ensureMonzoWallet(knownWalletPk: state.walletPk);
     await state.save(store);
@@ -128,6 +144,12 @@ class MonzoSync {
 
     // Learn from Omar's re-categorisations before importing anything new.
     result.learned = await learnCorrections();
+    if (!state.transfersMigrated) {
+      result.recategorised = await _moveOldTransfers(state);
+      state.transfersMigrated = true;
+      await state.save(store);
+    }
+    result.ownMoved = await _refileOwnAccounts(ownExternal);
 
     final DateTime floor = now.subtract(incrementalLimit);
     final bool wantFull = forceFull || !state.fullHistoryDone;
@@ -157,6 +179,7 @@ class MonzoSync {
       categories: categories,
       state: state,
       result: result,
+      ownExternal: ownExternal,
     );
 
     Future<void> fetchFrom(DateTime? from) async {
@@ -199,9 +222,12 @@ class MonzoSync {
     state.walletPk = await ledger.ensureMonzoWallet(knownWalletPk:state.walletPk);
     final result = MonzoSyncResult()..fetched=rows.length;
     result.learned = await learnCorrections();
+    final ownExternal =
+        OwnAccounts(payees: await OwnAccounts.loadPayees(store));
+    result.ownMoved = await _refileOwnAccounts(ownExternal);
     final ctx = _Context(accountId:'',ownAccounts:{},ownUserId:null,
       walletPk:state.walletPk!,categories:await ledger.mainCategories(),
-      state:state,result:result,statement:true);
+      state:state,result:result,statement:true,ownExternal:ownExternal);
     for(int i=0;i<rows.length;i+=100){
       await _processPage(rows.skip(i).take(100).toList(),ctx);
     }
@@ -342,7 +368,10 @@ class MonzoSync {
       return;
     }
 
-    final String categoryPk = await _categoryFor(t, ctx.categories);
+    final String categoryPk =
+        ctx.ownExternal.matches(t.title, isTransfer: isTransferLike(t))
+            ? await ledger.ensureOwnTransferCategory()
+            : await _categoryFor(t, ctx);
     final String pk = await ledger.insertTransaction(
       name: t.title,
       amount: t.amount,
@@ -364,6 +393,37 @@ class MonzoSync {
     r.inserted++;
   }
 
+  /// A bank transfer rather than a card payment.
+  static bool isTransferLike(MonzoTransaction t) =>
+      t.category == "transfers" ||
+      (t.merchant == null && (t.counterpartyName?.trim().isNotEmpty ?? false));
+
+  /// Re-files earlier imports that match his own accounts (for example after
+  /// he adds a payee to the list). Runs every sync; cheap, local only.
+  Future<int> _refileOwnAccounts(OwnAccounts own) {
+    if (own.payees.isEmpty && own.ownerNames.isEmpty) return Future.value(0);
+    return withMonzoImportsLock(() async {
+      final MonzoImportMap map = await MonzoImportMap.load(store);
+      String? pk;
+      int moved = 0;
+      for (final MonzoImportRecord r in map.records.values) {
+        if (r.deleted || r.linkedApplePay) continue;
+        if (!own.matches(r.merchant,
+            isTransfer: r.sourceCategory == "transfers")) continue;
+        pk ??= await ledger.ensureOwnTransferCategory();
+        if (r.categoryPk == pk) continue;
+        if (await ledger.setCategory(r.pk, pk)) {
+          r.categoryPk = pk;
+          moved++;
+        } else {
+          r.deleted = true;
+        }
+      }
+      if (moved > 0) await map.save(store);
+      return moved;
+    });
+  }
+
   /// Pot transfers, round-ups and moves between his own accounts.
   static bool isInternalMove(
       MonzoTransaction t, Set<String> ownAccounts, String? ownUserId) {
@@ -381,8 +441,52 @@ class MonzoSync {
     return false;
   }
 
-  Future<String> _categoryFor(
-      MonzoTransaction t, List<LedgerCategory> categories) async {
+  static const String transfersName = "Transfers";
+  static const String transfersIcon = "exchange-arrows.png";
+
+  Future<String> _transfersCategory(MonzoSyncState state,
+      [List<LedgerCategory>? categories]) async {
+    final String pk = await ledger.ensureExpenseCategory(
+        transfersName, transfersIcon,
+        knownPk: state.transfersCategoryPk);
+    state.transfersCategoryPk = pk;
+    if (categories != null && !categories.any((c) => c.pk == pk)) {
+      categories.add(LedgerCategory(pk: pk, income: false));
+    }
+    return pk;
+  }
+
+  /// Transfers imported before the Transfers category existed landed in
+  /// Shopping (or the first expense category). Move the ones Omar hasn't
+  /// re-categorised himself.
+  Future<int> _moveOldTransfers(MonzoSyncState state) {
+    return withMonzoImportsLock(() async {
+      final MonzoImportMap map = await MonzoImportMap.load(store);
+      String? pk;
+      int moved = 0;
+      for (final MonzoImportRecord r in map.records.values) {
+        if (r.deleted || r.sourceCategory != "transfers") continue;
+        if (await categoriser.learnedCategoryPk(r.merchant) != null) continue;
+        pk ??= await _transfersCategory(state);
+        if (r.categoryPk == pk) continue;
+        if (await ledger.setCategory(r.pk, pk)) {
+          r.categoryPk = pk;
+          moved++;
+        } else {
+          r.deleted = true;
+        }
+      }
+      await map.save(store);
+      return moved;
+    });
+  }
+
+  Future<String> _categoryFor(MonzoTransaction t, _Context ctx) async {
+    final List<LedgerCategory> categories = ctx.categories;
+    if (t.category == "transfers" &&
+        await categoriser.learnedCategoryPk(t.title) == null) {
+      return _transfersCategory(ctx.state, categories);
+    }
     final Set<String> pks = {for (final c in categories) c.pk};
     final Set<String> incomePks = {
       for (final c in categories)
@@ -455,6 +559,7 @@ class _Context {
     required this.state,
     required this.result,
     this.statement=false,
+    this.ownExternal = const OwnAccounts(),
   });
 
   final String accountId;
@@ -464,5 +569,6 @@ class _Context {
   final List<LedgerCategory> categories;
   final MonzoSyncState state;
   final bool statement;
+  final OwnAccounts ownExternal;
   final MonzoSyncResult result;
 }

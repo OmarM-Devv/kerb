@@ -161,7 +161,8 @@ void main() {
     expect(tx('tx_dd').name, 'FAKE ENERGY DD');
     expect(tx('tx_dd').categoryPk, CashewDefaultCategory.billsFees);
     expect(tx('tx_fps_out').name, 'Fake Friend');
-    expect(tx('tx_fps_out').categoryPk, CashewDefaultCategory.shopping);
+    // A payment to a person is a transfer, not shopping.
+    expect(rig.ledger.categoryNames[tx('tx_fps_out').categoryPk], 'Transfers');
     expect(tx('tx_salary').amount, 1500.0);
     expect(tx('tx_salary').categoryPk, CashewDefaultCategory.income);
   });
@@ -301,5 +302,94 @@ void main() {
     rig.fake.approved = false;
     await expectLater(
         rig.sync.run(), throwsA(isA<MonzoInsufficientPermissions>()));
+  });
+
+  group('transfers', () {
+    // Regression: Monzo labels payments to people `transfers`, which had no
+    // Cashew match, so rent and money to family landed in Shopping and money
+    // from family counted as income.
+    Map<String, dynamic> transfer(String id, int pence, String who,
+            {Duration ago = const Duration(days: 1)}) =>
+        fakeTx(id, now.subtract(ago), pence,
+            category: 'transfers',
+            description: who,
+            scheme: 'payport_faster_payments',
+            counterparty: {'name': who, 'account_id': 'acc_FAKE_OTHER'});
+
+    String categoryOf(MonzoImportMap m, String id) =>
+        rig.ledger.transactions[m.records[id]!.pk]!.categoryPk;
+
+    test('go to a Transfers category, both ways, never Shopping or income',
+        () async {
+      await approve();
+      rig.fake.addTx(transfer('tx_rent', -50000, 'Fake Landlord'));
+      rig.fake.addTx(transfer('tx_gift', 20000, 'Fake Relative',
+          ago: const Duration(hours: 20)));
+      rig.fake.addTx(fakeTx('tx_shop', now.subtract(const Duration(hours: 2)),
+          -1000, merchant: 'Fake Shop', category: 'shopping'));
+      await rig.sync.run();
+      final MonzoImportMap m = await map();
+      final MonzoSyncState s = await MonzoSyncState.load(rig.store);
+      final String transfers = s.transfersCategoryPk!;
+      expect(rig.ledger.categoryNames[transfers], 'Transfers');
+      expect(categoryOf(m, 'tx_rent'), transfers);
+      expect(categoryOf(m, 'tx_gift'), transfers);
+      expect(categoryOf(m, 'tx_shop'), CashewDefaultCategory.shopping);
+
+      // A second sync reuses the same category.
+      rig.fake.now = now.add(const Duration(hours: 1));
+      rig.fake.addTx(transfer('tx_rent2', -50000, 'Fake Landlord',
+          ago: const Duration(minutes: -30)));
+      await rig.sync.run();
+      expect(categoryOf(await map(), 'tx_rent2'), transfers);
+      expect(rig.ledger.categoryNames.values.where((n) => n == 'Transfers'),
+          hasLength(1));
+    });
+
+    test('a payee he re-categorises keeps his choice', () async {
+      await approve();
+      rig.fake.addTx(transfer('tx_r1', -50000, 'Fake Landlord'));
+      await rig.sync.run();
+      rig.ledger.setCategory(
+          (await map()).records['tx_r1']!.pk, CashewDefaultCategory.billsFees);
+      rig.fake.now = now.add(const Duration(hours: 1));
+      rig.fake.addTx(transfer('tx_r2', -50000, 'Fake Landlord',
+          ago: const Duration(minutes: -30)));
+      await rig.sync.run();
+      expect(categoryOf(await map(), 'tx_r2'), CashewDefaultCategory.billsFees);
+    });
+
+    test('earlier imports in Shopping move once; his own corrections stay',
+        () async {
+      await approve();
+      // As imported by build 24: transfers in Shopping, sync already done.
+      final MonzoImportMap old = MonzoImportMap({});
+      for (final (id, who) in [('tx_o1', 'Fake Landlord'), ('tx_o2', 'Fake Friend')]) {
+        final String pk = await rig.ledger.insertTransaction(
+            name: who, amount: -100, date: now,
+            categoryPk: CashewDefaultCategory.shopping, walletPk: 'w');
+        old.records[id] = MonzoImportRecord(
+            pk: pk, categoryPk: CashewDefaultCategory.shopping, pence: -10000,
+            created: now, merchant: who, sourceCategory: 'transfers');
+      }
+      await old.save(rig.store);
+      // He had already moved the friend payment to Gifts himself.
+      rig.ledger.setCategory(old.records['tx_o2']!.pk, CashewDefaultCategory.gifts);
+
+      final MonzoSyncResult r = await rig.sync.run();
+      final MonzoImportMap m = await map();
+      final String transfers =
+          (await MonzoSyncState.load(rig.store)).transfersCategoryPk!;
+      expect(r.recategorised, 1);
+      expect(categoryOf(m, 'tx_o1'), transfers);
+      expect(categoryOf(m, 'tx_o2'), CashewDefaultCategory.gifts);
+
+      // Runs once only: a later move back to Shopping is respected.
+      rig.ledger.setCategory(m.records['tx_o1']!.pk, CashewDefaultCategory.shopping);
+      rig.fake.now = now.add(const Duration(hours: 1));
+      final MonzoSyncResult again = await rig.sync.run();
+      expect(again.recategorised, 0);
+      expect(categoryOf(await map(), 'tx_o1'), CashewDefaultCategory.shopping);
+    });
   });
 }
