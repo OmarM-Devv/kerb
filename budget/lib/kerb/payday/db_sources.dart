@@ -11,7 +11,8 @@ import 'package:drift/drift.dart';
 /// between accounts.
 const String cashewBalanceCorrectionCategoryPk = "0";
 
-KerbTxn kerbTxnFromTransaction(Transaction t) => KerbTxn(
+KerbTxn kerbTxnFromTransaction(Transaction t, [Set<String>? incomeCategories]) =>
+    KerbTxn(
       id: t.transactionPk,
       amount: t.amount,
       date: t.dateCreated,
@@ -19,7 +20,13 @@ KerbTxn kerbTxnFromTransaction(Transaction t) => KerbTxn(
       isTransfer: t.categoryFk == cashewBalanceCorrectionCategoryPk ||
           t.type == TransactionSpecialType.credit ||
           t.type == TransactionSpecialType.debt,
+      incomeCategory: incomeCategories?.contains(t.categoryFk),
     );
+
+Future<Set<String>> _incomeCategoryPks() async => {
+      for (final TransactionCategory c in await database.getAllCategories())
+        if (c.income) c.categoryPk
+    };
 
 class DbKerbSources implements KerbTxnSource, KerbCategorySource {
   const DbKerbSources();
@@ -33,13 +40,19 @@ class DbKerbSources implements KerbTxnSource, KerbCategorySource {
             t.paid.equals(true));
 
   @override
-  Future<List<KerbTxn>> getRange(DateRange range) async =>
-      (await _query(range).get()).map(kerbTxnFromTransaction).toList();
+  Future<List<KerbTxn>> getRange(DateRange range) async {
+    final Set<String> income = await _incomeCategoryPks();
+    return (await _query(range).get())
+        .map((t) => kerbTxnFromTransaction(t, income))
+        .toList();
+  }
 
   @override
-  Stream<List<KerbTxn>> watchRange(DateRange range) => _query(range)
-      .watch()
-      .map((rows) => rows.map(kerbTxnFromTransaction).toList());
+  Stream<List<KerbTxn>> watchRange(DateRange range) =>
+      _query(range).watch().asyncMap((rows) async {
+        final Set<String> income = await _incomeCategoryPks();
+        return rows.map((t) => kerbTxnFromTransaction(t, income)).toList();
+      });
 
   @override
   Stream<void> changes() => database

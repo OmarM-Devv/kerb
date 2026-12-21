@@ -3,6 +3,7 @@ import 'package:budget/kerb/caps/caps_store.dart';
 import 'package:budget/kerb/home/kerb_home_summary_view.dart';
 import 'package:budget/kerb/kerb_store.dart';
 import 'package:budget/kerb/payday/kerb_data.dart';
+import 'package:budget/kerb/payday/last_balance.dart';
 import 'package:budget/kerb/payday/payday_math.dart';
 import 'package:budget/kerb/payday/payday_store.dart';
 import 'package:flutter/material.dart';
@@ -83,6 +84,26 @@ void main() {
     expect(find.textContaining('Over budget by £100.00'), findsOneWidget);
     expect(find.text('Dining'), findsOneWidget);
     expect(find.text('Over by £10.00'), findsOneWidget);
+    await unmount(tester);
+  });
+
+  testWidgets('safe to spend never exceeds the Monzo balance', (tester) async {
+    // Regression: safe to spend came only from expected pay minus spending,
+    // so with £2,300 expected it showed £100 a day even with £230 in the
+    // account.
+    await PaydayStore(store).save(const PaydaySettings(expectedIncome: 2300));
+    await LastBalance.save(store, 23000, now.subtract(const Duration(hours: 1)));
+    await pump(tester);
+    // £230 over 23 days = £10 a day.
+    expect(find.text('£10.00'), findsOneWidget);
+    expect(find.byKey(const ValueKey('kerbLimitedByBalance')), findsOneWidget);
+    await unmount(tester);
+
+    // A stale balance (older than 36 hours) is ignored.
+    await LastBalance.save(store, 23000, now.subtract(const Duration(days: 2)));
+    await pump(tester);
+    expect(find.text('£100.00'), findsOneWidget);
+    expect(find.byKey(const ValueKey('kerbLimitedByBalance')), findsNothing);
     await unmount(tester);
   });
 }
