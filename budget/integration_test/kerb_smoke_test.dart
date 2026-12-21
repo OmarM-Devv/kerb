@@ -108,9 +108,11 @@ void main() {
       final RenderView view = tester.binding.renderViews.first;
       final OffsetLayer layer = view.debugLayer! as OffsetLayer;
       final List<int>? bytes = await tester.runAsync(() async {
+        // The root layer already scales by the device pixel ratio, so the
+        // bounds are physical pixels and no extra ratio is applied.
         final ui.Image image = await layer.toImage(
-            Offset.zero & view.size,
-            pixelRatio: view.flutterView.devicePixelRatio);
+            Offset.zero & (view.size * view.flutterView.devicePixelRatio),
+            pixelRatio: 1);
         final data = await image.toByteData(format: ui.ImageByteFormat.png);
         return data!.buffer.asUint8List().toList();
       });
