@@ -3,6 +3,8 @@
 
 import 'package:budget/database/tables.dart';
 import 'package:budget/kerb/monzo/monzo_ledger.dart';
+import 'package:budget/pages/addWalletPage.dart'
+    show initializeBalanceCorrectionCategory;
 import 'package:budget/struct/databaseGlobal.dart';
 import 'package:drift/drift.dart';
 
@@ -82,6 +84,10 @@ class CashewMonzoLedger implements MonzoLedger {
     );
     return (await database.getCategoryFromRowId(rowId)).categoryPk;
   }
+
+  @override
+  Future<String> ensureOwnTransferCategory() async =>
+      (await initializeBalanceCorrectionCategory()).categoryPk;
 
   @override
   Future<bool> setCategory(String pk, String categoryPk) async {
