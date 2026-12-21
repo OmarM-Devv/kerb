@@ -1,5 +1,6 @@
 import 'package:budget/kerb/payday/dates.dart';
 import 'package:budget/kerb/payday/kerb_data.dart';
+import 'package:budget/kerb/payday/last_balance.dart';
 import 'package:budget/kerb/payday/payday_math.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -378,6 +379,54 @@ void main() {
       final r = budgetFetchRange(s, DateTime(2026, 12, 29));
       expect(r.contains(DateTime(2026, 12, 18)), isTrue);
       expect(r.contains(DateTime(2027, 1, 27)), isTrue);
+    });
+  });
+
+  group('balance cap', () {
+    const s = PaydaySettings(
+        dayOfMonth: 1,
+        weekendToPreviousFriday: false,
+        skipBankHolidays: false,
+        expectedIncome: 3000,
+        setAside: 50);
+    final now = DateTime(2025, 1, 2, 12); // 30 days left in January
+    final synced = DateTime(2025, 1, 2, 8).toUtc();
+
+    test('budget applies when the account has enough', () {
+      final r = computeSafeToSpend(s, const [], now,
+          balance: LastBalance(pence: 500000, at: synced));
+      expect(r.limitedByBalance, isFalse);
+      expect(r.safeToSpendToday, r.budgetPerDay);
+    });
+
+    test('the balance (less set-aside and the savings hold) caps the figure',
+        () {
+      final r = computeSafeToSpend(s, const [], now,
+          heldPence: 10000, balance: LastBalance(pence: 45000, at: synced));
+      // £450 - £50 set aside - £100 held = £300 over 30 days.
+      expect(r.balance, 300);
+      expect(r.limitedByBalance, isTrue);
+      expect(r.safeToSpendToday, 10);
+      expect(r.isOverspent, isFalse);
+    });
+
+    test('taps logged after the sync come off the synced balance', () {
+      final r = computeSafeToSpend(
+          s,
+          [KerbTxn(id: 'tap', amount: -60, date: DateTime(2025, 1, 2, 11),
+              categoryPk: '1')],
+          now,
+          balance: LastBalance(pence: 35000, at: synced));
+      // £350 - £60 tap - £50 set aside = £240 -> £8 a day.
+      expect(r.safeToSpendToday, 8);
+      // Today's allowance started at (£240 + £60) / 30 = £10; £60 spent.
+      expect(r.leftForToday, closeTo(-50, 0.01));
+    });
+
+    test('an overdrawn account means nothing is safe to spend', () {
+      final r = computeSafeToSpend(s, const [], now,
+          balance: LastBalance(pence: -2000, at: synced));
+      expect(r.safeToSpendToday, 0);
     });
   });
 }

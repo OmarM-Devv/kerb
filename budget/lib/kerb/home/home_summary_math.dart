@@ -4,6 +4,7 @@
 import 'package:budget/kerb/caps/caps_math.dart';
 import 'package:budget/kerb/payday/dates.dart';
 import 'package:budget/kerb/payday/kerb_data.dart';
+import 'package:budget/kerb/payday/last_balance.dart';
 import 'package:budget/kerb/payday/payday_math.dart';
 
 class NamedCapStatus {
@@ -40,11 +41,13 @@ HomeSummaryData computeHomeSummary({
   required Map<String, String> categoryNames,
   required DateTime now,
   int heldPence=0,
+  LastBalance? balance,
 }) {
   final PaydaySettings? configured =
       payday != null && payday.isConfigured ? payday : null;
   final SafeToSpend? budget =
-      configured == null ? null : computeSafeToSpend(configured, txns, now,heldPence:heldPence);
+      configured == null ? null : computeSafeToSpend(configured, txns, now,
+          heldPence: heldPence, balance: balance);
   final List<NamedCapStatus> over = [];
   final List<NamedCapStatus> warning = [];
   for (final CapStatus s
