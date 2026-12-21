@@ -213,9 +213,9 @@ class _SavingsPageState extends State<SavingsPage> {
                         children: [
                           _working(f.current),
                           _line('Bills and subscriptions still reserved',
-                              f.unpaid),
+                              f.billsHeld),
                           const Text(
-                              'Kerb uses the higher of last cycle’s bills and bills paid so far, plus recent monthly charges counted once. Caps are additional. Weekly limits scale with cycle length.'),
+                              'Kerb uses the higher of last cycle’s bills and bills paid so far, plus recent monthly charges counted once. If the bills you listed come to more, it holds that instead. Caps are additional. Weekly limits scale with cycle length.'),
                           const Text(
                               'Your daily amount excludes planned savings, unpaid bills and your additional reserve.')
                         ]),

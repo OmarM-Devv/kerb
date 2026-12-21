@@ -1,0 +1,102 @@
+// Kerb: "Bills before payday" on the Kerb tab.
+
+import 'package:budget/kerb/bills/bills.dart';
+import 'package:budget/kerb/payday/dates.dart';
+import 'package:budget/kerb/payday/money.dart';
+import 'package:flutter/material.dart';
+
+String _money(int pence) => formatGbpCompact(pence / 100);
+
+class BillsCard extends StatelessWidget {
+  const BillsCard({super.key, required this.plan, this.shortfall, this.onTap});
+
+  /// Null until payday is set up.
+  final BillPlan? plan;
+  final Shortfall? shortfall;
+  final VoidCallback? onTap;
+
+  static const int _shown = 4;
+
+  @override
+  Widget build(BuildContext context) {
+    final TextTheme text = Theme.of(context).textTheme;
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    final BillPlan? p = plan;
+    // Unpaid first: they are what matters. Then the latest paid ones.
+    final List<BillDue> rows = p == null
+        ? const []
+        : [...p.unpaid, ...p.dues.where((d) => d.paid).toList().reversed];
+    final Shortfall? short = shortfall;
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(children: [
+                Expanded(
+                    child:
+                        Text("Bills before payday", style: text.titleMedium)),
+                const Icon(Icons.chevron_right),
+              ]),
+              if (short != null) ...[
+                const SizedBox(height: 4),
+                Text(
+                  "Short by ${_money(short.pence)} before payday",
+                  key: const ValueKey("kerbShortfall"),
+                  style: text.titleMedium?.copyWith(
+                      color: scheme.error, fontWeight: FontWeight.bold),
+                ),
+                Text(
+                  "Not enough for ${short.first.bill.name} "
+                  "(${_money(short.first.bill.pence)}) "
+                  "on ${formatShortDate(short.first.due)}",
+                  style: text.bodyMedium?.copyWith(color: scheme.error),
+                ),
+              ],
+              const SizedBox(height: 4),
+              if (p == null)
+                const Text("Set up your payday first, then list your bills.")
+              else if (rows.isEmpty)
+                const Text("Add rent and other fixed payments so safe to "
+                    "spend leaves money for them.")
+              else ...[
+                Text(p.unpaid.isEmpty
+                    ? "Nothing left to pay before "
+                        "${formatShortDate(p.payday)}"
+                    : "${_money(p.unpaidPence)} still to leave before "
+                        "${formatShortDate(p.payday)}"),
+                const SizedBox(height: 4),
+                for (final BillDue d in rows.take(_shown)) _row(context, d),
+                if (rows.length > _shown)
+                  Text("+ ${rows.length - _shown} more",
+                      style: text.bodySmall),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _row(BuildContext context, BillDue d) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(children: [
+        Icon(d.paid ? Icons.check_circle_rounded : Icons.schedule_rounded,
+            size: 18, color: d.paid ? scheme.primary : scheme.outline),
+        const SizedBox(width: 8),
+        Expanded(child: Text(d.bill.name, overflow: TextOverflow.ellipsis)),
+        Text(d.paid ? "Paid" : formatShortDate(d.due),
+            style: Theme.of(context).textTheme.bodySmall),
+        const SizedBox(width: 12),
+        Text(_money(d.bill.pence)),
+      ]),
+    );
+  }
+}

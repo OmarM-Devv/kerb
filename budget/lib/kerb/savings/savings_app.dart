@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'package:budget/kerb/bills/bills.dart';
+import 'package:budget/kerb/bills/bills_store.dart';
 import 'package:budget/kerb/caps/caps_store.dart';
 import 'package:budget/kerb/food/food.dart';
 import 'package:budget/kerb/food/reminders.dart';
@@ -6,7 +8,10 @@ import 'package:budget/kerb/kerb_store.dart';
 import 'package:budget/kerb/monzo/monzo_app.dart';
 import 'package:budget/kerb/monzo/monzo_service.dart';
 import 'package:budget/kerb/payday/dates.dart';
+import 'package:budget/kerb/payday/db_sources.dart';
+import 'package:budget/kerb/payday/last_balance.dart';
 import 'package:budget/kerb/payday/money.dart';
+import 'package:budget/kerb/payday/payday_math.dart';
 import 'package:budget/kerb/payday/payday_store.dart';
 import 'package:budget/kerb/review/data.dart';
 import 'package:budget/kerb/review/review.dart';
@@ -20,6 +25,10 @@ final savings = SavingsMonitor();
 
 class SavingsMonitor extends ChangeNotifier {
   Forecast? forecast;
+
+  /// Commitments due this pay period; null until payday is set up.
+  BillPlan? bills;
+  Shortfall? shortfall;
   Targets targets = const Targets();
   int? _pots;
   bool loadingPots = false,
@@ -72,10 +81,25 @@ class SavingsMonitor extends ChangeNotifier {
   Future<void> update(
       List<Entry> rows, FoodRules rules, Targets config, DateTime now) async {
     final settings = await PaydayStore().load();
-    final next = settings == null || !settings.isConfigured
-        ? null
-        : Forecast(settings, await CapsStore().loadCaps(), config.food, rows,
-            rules, now, await store.getJson(choicesKey) ?? {});
+    Forecast? next;
+    BillPlan? plan;
+    Shortfall? short;
+    if (settings != null && settings.isConfigured) {
+      final txns = await const DbKerbSources()
+          .getRange(budgetFetchRange(settings, now));
+      final period = budgetPayPeriod(settings, txns, now);
+      plan = BillPlan(await BillsStore(store).load(), txns, period, now);
+      next = Forecast(settings, await CapsStore().loadCaps(), config.food,
+          rows, rules, now, await store.getJson(choicesKey) ?? {},
+          payPeriod: period, listedUnpaid: plan.unpaidPence);
+      final balance = await LastBalance.load(store, now);
+      if (balance != null) {
+        short = plan.shortfall(
+            ((balance.availableNow(txns) - settings.setAside) * 100).round());
+      }
+    }
+    bills = plan;
+    shortfall = short;
     targets = config;
     forecast = next;
     loaded = true;

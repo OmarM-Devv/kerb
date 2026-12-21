@@ -20,7 +20,7 @@ Future<SafeToSpend?> loadSafeToSpend({
   final List<KerbTxn> list =
       await txns.getRange(budgetFetchRange(settings, at));
   final held = await readReserve(
-      store ?? KerbStore.instance, currentPayPeriod(settings, at));
+      store ?? KerbStore.instance, budgetPayPeriod(settings, list, at));
   return computeSafeToSpend(settings, list, at,
       heldPence: held,
       balance: await LastBalance.load(store ?? KerbStore.instance, at));
