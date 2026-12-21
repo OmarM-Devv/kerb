@@ -10,7 +10,14 @@
 import 'dart:ui' as ui;
 
 import 'package:budget/database/tables.dart';
+import 'package:budget/kerb/bills/bills.dart';
+import 'package:budget/kerb/bills/bills_page.dart';
+import 'package:budget/kerb/bills/bills_store.dart';
 import 'package:budget/kerb/categorise/categoriser.dart';
+import 'package:budget/kerb/emergency/emergency.dart';
+import 'package:budget/kerb/emergency/emergency_page.dart';
+import 'package:budget/kerb/food/food_app.dart';
+import 'package:budget/kerb/savings/savings_app.dart';
 import 'package:budget/kerb/kerb_store.dart';
 import 'package:budget/kerb/monzo/cashew_monzo_ledger.dart';
 import 'package:budget/kerb/monzo/monzo_api.dart';
@@ -308,6 +315,85 @@ void main() {
     expect(low.safeToSpendToday, lessThan(b.safeToSpendToday));
     expect(low.limitedByBalance, isTrue);
     await shot(tester, "13-low-balance");
+
+    // Feature: bills before payday and the emergency fund (invented data).
+    Future<void> showCard(Type card, String name) async {
+      try {
+        await tester.scrollUntilVisible(find.byType(card), 200,
+            scrollable: find.byType(Scrollable).first, maxScrolls: 20);
+        await tester.ensureVisible(find.byType(card));
+      } catch (e) {
+        problems.add("$name: card not found: $e");
+      }
+      await shot(tester, name);
+    }
+
+    fake.balancePence = 145000;
+    final DateTime today = dateOnly(DateTime.now());
+    // Pick a rent day whose working-day due date is 5+ days off, so the
+    // fake payment on the 1st can't already have settled it.
+    int day(int ahead) => addDays(today, ahead).day;
+    final BillsStore bills = BillsStore();
+    await bills.put(Bill(
+        id: "f1",
+        name: "Fake rent",
+        pence: 45000,
+        day: day(9),
+        keyword: "fake landlord"));
+    await bills.put(Bill(
+        id: "f2",
+        name: "Fake phone",
+        pence: 2000,
+        schedule: BillSchedule.weekly,
+        anchor: addDays(today, 2)));
+    await bills.put(Bill(
+        id: "f3",
+        name: "Fake lunch club",
+        pence: 340,
+        schedule: BillSchedule.fourWeekly,
+        anchor: addDays(today, -1),
+        keyword: "greggs"));
+    await FundSettings.save(
+        KerbStore.instance, const FundSettings(target: 300000, other: 25000));
+    await tester.runAsync(() => service.syncNow());
+    await tester.runAsync(() => foodMonitor.refresh());
+    await tester.runAsync(() => savings.refreshPots());
+    await settle(tester, 4);
+    final SafeToSpend withBills = await budgetNow();
+    problems.add("bills: unpaid ${savings.bills?.unpaidPence}p "
+        "(${savings.bills?.unpaid.map((d) => "${d.bill.name} ${isoDate(d.due)}").join(", ")}), "
+        "paid ${savings.bills?.dues.where((d) => d.paid).map((d) => "${d.bill.name} ${isoDate(d.due)}").join(", ")}, "
+        "detected ${savings.forecast?.unpaid}p, held ${savings.forecast?.billsHeld}p; "
+        "safe today ${withBills.safeToSpendToday} (was ${b.safeToSpendToday}); "
+        "shortfall ${savings.shortfall?.pence}");
+    problems.add("fund: saved ${savings.fund?.saved}p, left "
+        "${savings.fund?.left}p, pace ${savings.fund?.pace.perMonth}p over "
+        "${savings.fund?.pace.months} months, estimate ${savings.fund?.estimate}");
+    expect(withBills.safeToSpendToday, lessThan(b.safeToSpendToday));
+    expect(savings.shortfall, isNull);
+    await showCard(KerbBillsCard, "20-bills-card");
+    await showCard(KerbFundCard, "21-fund-card");
+    if (await tapText(tester, "Emergency fund")) {
+      await shot(tester, "22-fund-page");
+      await tester.pageBack();
+      await settle(tester);
+    }
+
+    fake.balancePence = 5000;
+    await tester.runAsync(() => service.syncNow());
+    await tester.runAsync(() => foodMonitor.refresh());
+    await settle(tester, 4);
+    problems.add("low balance shortfall: ${savings.shortfall?.pence}p, first "
+        "${savings.shortfall?.first.bill.name}");
+    expect(savings.shortfall, isNotNull);
+    await showCard(KerbBillsCard, "23-bills-shortfall");
+    await tester.tap(find.text("Bills before payday"), warnIfMissed: false);
+    await settle(tester);
+    await shot(tester, "24-bills-page");
+    await tester.tap(find.byKey(const ValueKey("kerbAddBill")),
+        warnIfMissed: false);
+    await settle(tester);
+    await shot(tester, "25-bill-editor");
 
     // Surface any Flutter errors (overflows, exceptions) in the log.
     final dynamic exception = tester.takeException();

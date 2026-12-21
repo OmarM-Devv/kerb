@@ -17,6 +17,7 @@ class KerbTxn {
     required this.categoryPk,
     this.isTransfer = false,
     this.incomeCategory,
+    this.name = "",
   });
 
   final String id;
@@ -35,6 +36,9 @@ class KerbTxn {
   /// Whether its category is an income category (pay), as opposed to, say,
   /// money from family in Transfers. Null when unknown.
   final bool? incomeCategory;
+
+  /// Payee, as shown in the app.
+  final String name;
 }
 
 class CategoryInfo {

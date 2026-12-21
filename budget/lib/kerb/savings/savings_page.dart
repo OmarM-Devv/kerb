@@ -206,6 +206,9 @@ class _SavingsPageState extends State<SavingsPage> {
                   if (f != null) ...[
                     Text('Save ${_money(f.current.savings)} this cycle',
                         style: theme.textTheme.headlineSmall),
+                    if (f.current.savings > 0 && (savings.fund?.left ?? 0) > 0)
+                      Text(
+                          'Goes to ${savingsDestination(f.current.savings, savings.fund!.left, formatGbpCompact)}'),
                     Text('Next payday · ${formatShortDate(f.period.end)}'),
                     ExpansionTile(
                         title: const Text('How it adds up'),
@@ -213,9 +216,9 @@ class _SavingsPageState extends State<SavingsPage> {
                         children: [
                           _working(f.current),
                           _line('Bills and subscriptions still reserved',
-                              f.unpaid),
+                              f.billsHeld),
                           const Text(
-                              'Kerb uses the higher of last cycle’s bills and bills paid so far, plus recent monthly charges counted once. Caps are additional. Weekly limits scale with cycle length.'),
+                              'Kerb uses the higher of last cycle’s bills and bills paid so far, plus recent monthly charges counted once. If the bills you listed come to more, it holds that instead. Caps are additional. Weekly limits scale with cycle length.'),
                           const Text(
                               'Your daily amount excludes planned savings, unpaid bills and your additional reserve.')
                         ]),
