@@ -1,5 +1,6 @@
 import 'package:budget/kerb/payday/dates.dart';
 import 'package:budget/kerb/payday/kerb_data.dart';
+import 'package:budget/kerb/payday/last_balance.dart';
 import 'package:budget/kerb/payday/payday_math.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -311,5 +312,121 @@ void main() {
     expect(r.skipBankHolidays, isFalse);
     expect(const PaydaySettings().weekendToPreviousFriday, isTrue);
     expect(const PaydaySettings().countOvertime, isFalse);
+  });
+
+  group('early pay', () {
+    // Regression: payday on the 28th is moved back to Thu 24/12/2026 (25th
+    // and 28th are bank holidays), but December pay can land earlier still.
+    // Kerb budgeted it as arriving on the 24th: spending from it before then
+    // was charged to the old period, and from the 24th it budgeted the full
+    // pay again for the new period.
+    const s = PaydaySettings(expectedIncome: 2000);
+    KerbTxn pay(DateTime d, {double amount = 2000, bool? income = true}) =>
+        KerbTxn(id: 'pay-$d', amount: amount, date: d, categoryPk: '11',
+            incomeCategory: income);
+    KerbTxn spend(String id, DateTime d, double a) =>
+        KerbTxn(id: id, amount: -a, date: d, categoryPk: '3');
+
+    final txns = [
+      pay(DateTime(2026, 11, 27, 6)), // November pay, on time
+      spend('nov', DateTime(2026, 12, 1), 300),
+      pay(DateTime(2026, 12, 18, 6)), // December pay, early
+      spend('rent', DateTime(2026, 12, 20), 900),
+      spend('food', DateTime(2026, 12, 23), 100),
+    ];
+
+    test('before the scheduled payday, the new period starts when pay landed',
+        () {
+      final now = DateTime(2026, 12, 21, 12);
+      final r = computeSafeToSpend(
+          s, txns.where((t) => t.date.isBefore(now)), now);
+      expect(r.period, DateRange(DateTime(2026, 12, 18), DateTime(2027, 1, 28)));
+      expect(r.spent, 900);
+      expect(r.remaining, 1100);
+      expect(r.daysLeft, 38);
+    });
+
+    test('after the scheduled payday, earlier spending from that pay still counts',
+        () {
+      final r = computeSafeToSpend(s, txns, DateTime(2026, 12, 29, 12));
+      expect(r.period.start, DateTime(2026, 12, 18));
+      expect(r.period.end, DateTime(2027, 1, 28));
+      expect(r.spent, 1000);
+      expect(r.remaining, 1000);
+    });
+
+    test('pay on time, a big gift in Transfers, or a small refund change nothing',
+        () {
+      final onTime = computeSafeToSpend(
+          s, [pay(DateTime(2026, 12, 24, 6))], DateTime(2026, 12, 21, 12));
+      expect(onTime.period,
+          DateRange(DateTime(2026, 11, 27), DateTime(2026, 12, 24)));
+      final gift = computeSafeToSpend(
+          s,
+          [pay(DateTime(2026, 12, 19), amount: 3000, income: false)],
+          DateTime(2026, 12, 21, 12));
+      expect(gift.period.start, DateTime(2026, 11, 27));
+      final refund = computeSafeToSpend(
+          s, [pay(DateTime(2026, 12, 19), amount: 40)], DateTime(2026, 12, 21, 12));
+      expect(refund.period.start, DateTime(2026, 11, 27));
+      // More than the window early is not this payday's pay.
+      final tooEarly = computeSafeToSpend(
+          s, [pay(DateTime(2026, 12, 10))], DateTime(2026, 12, 21, 12));
+      expect(tooEarly.period.start, DateTime(2026, 11, 27));
+    });
+
+    test('the fetch range reaches far enough back to see early pay', () {
+      final r = budgetFetchRange(s, DateTime(2026, 12, 29));
+      expect(r.contains(DateTime(2026, 12, 18)), isTrue);
+      expect(r.contains(DateTime(2027, 1, 27)), isTrue);
+    });
+  });
+
+  group('balance cap', () {
+    const s = PaydaySettings(
+        dayOfMonth: 1,
+        weekendToPreviousFriday: false,
+        skipBankHolidays: false,
+        expectedIncome: 3000,
+        setAside: 50);
+    final now = DateTime(2025, 1, 2, 12); // 30 days left in January
+    final synced = DateTime(2025, 1, 2, 8).toUtc();
+
+    test('budget applies when the account has enough', () {
+      final r = computeSafeToSpend(s, const [], now,
+          balance: LastBalance(pence: 500000, at: synced));
+      expect(r.limitedByBalance, isFalse);
+      expect(r.safeToSpendToday, r.budgetPerDay);
+    });
+
+    test('the balance (less set-aside and the savings hold) caps the figure',
+        () {
+      final r = computeSafeToSpend(s, const [], now,
+          heldPence: 10000, balance: LastBalance(pence: 45000, at: synced));
+      // £450 - £50 set aside - £100 held = £300 over 30 days.
+      expect(r.balance, 300);
+      expect(r.limitedByBalance, isTrue);
+      expect(r.safeToSpendToday, 10);
+      expect(r.isOverspent, isFalse);
+    });
+
+    test('taps logged after the sync come off the synced balance', () {
+      final r = computeSafeToSpend(
+          s,
+          [KerbTxn(id: 'tap', amount: -60, date: DateTime(2025, 1, 2, 11),
+              categoryPk: '1')],
+          now,
+          balance: LastBalance(pence: 35000, at: synced));
+      // £350 - £60 tap - £50 set aside = £240 -> £8 a day.
+      expect(r.safeToSpendToday, 8);
+      // Today's allowance started at (£240 + £60) / 30 = £10; £60 spent.
+      expect(r.leftForToday, closeTo(-50, 0.01));
+    });
+
+    test('an overdrawn account means nothing is safe to spend', () {
+      final r = computeSafeToSpend(s, const [], now,
+          balance: LastBalance(pence: -2000, at: synced));
+      expect(r.safeToSpendToday, 0);
+    });
   });
 }
