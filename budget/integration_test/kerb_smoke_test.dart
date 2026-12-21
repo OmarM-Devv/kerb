@@ -319,6 +319,13 @@ void main() {
     // Feature: bills before payday and the emergency fund (invented data).
     Future<void> showCard(Type card, String name) async {
       try {
+        // Back to the top first: the search below only scrolls down.
+        for (int i = 0; i < 4; i++) {
+          await tester.drag(
+              find.byType(Scrollable).first, const Offset(0, 700),
+              warnIfMissed: false);
+          await settle(tester, 1);
+        }
         await tester.scrollUntilVisible(find.byType(card), 200,
             scrollable: find.byType(Scrollable).first, maxScrolls: 20);
         await tester.ensureVisible(find.byType(card));
