@@ -1,0 +1,119 @@
+name: Simulator smoke test
+
+# Runs the real app in an iPhone simulator on a GitHub macOS runner and saves
+# screenshots and the app's console log as an artifact. No Monzo account, no
+# real data: the simulator starts empty, and the Apple Pay link uses a fake
+# payment.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/**"]
+    paths:
+      - "budget/lib/**"
+      - "budget/ios/**"
+      - "budget/integration_test/**"
+      - ".github/workflows/simulator.yml"
+
+concurrency:
+  group: simulator-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: "3.24.5"
+  BUNDLE_ID: dev.omarm.kerb
+
+jobs:
+  smoke:
+    name: Launch in iPhone simulator
+    runs-on: macos-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        working-directory: budget
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - run: flutter pub get
+
+      - name: Build for the simulator (debug)
+        run: |
+          set -o pipefail
+          flutter build ios --simulator --debug -v > sim-build.log 2>&1 || {
+            grep -nE "(error:|Error:|BUILD FAILED)" sim-build.log | tail -80; tail -60 sim-build.log; exit 1; }
+          ls build/ios/iphonesimulator
+
+      - name: Boot an iPhone simulator
+        id: sim
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          d = json.load(sys.stdin)["devices"]
+          phones = [(rt, x) for rt, xs in d.items() if "iOS" in rt for x in xs if x["name"].startswith("iPhone")]
+          phones.sort(key=lambda p: (p[0], "Pro" in p[1]["name"]), reverse=True)
+          rt, x = phones[0]
+          print(x["udid"]); print(rt + " / " + x["name"], file=sys.stderr)')
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl status_bar "$UDID" override --time 09:41 --batteryState charged --batteryLevel 100 || true
+          mkdir -p ../sim-out
+
+      - name: Install and launch
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
+        run: |
+          shot() { sleep "${2:-4}"; xcrun simctl io "$UDID" screenshot "../sim-out/$1.png"; }
+          xcrun simctl install "$UDID" build/ios/iphonesimulator/Runner.app
+          xcrun simctl launch --terminate-running-process \
+            --stdout="$PWD/../sim-out/app-stdout.log" --stderr="$PWD/../sim-out/app-stderr.log" \
+            "$UDID" "$BUNDLE_ID"
+          shot 01-first-launch 25
+          shot 02-first-launch-later 15
+
+      - name: Apple Pay link (fake £8.40 at Greggs)
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
+        run: |
+          shot() { sleep "${2:-4}"; xcrun simctl io "$UDID" screenshot "../sim-out/$1.png"; }
+          xcrun simctl openurl "$UDID" "kerb://applepay?merchant=Greggs&amount=%C2%A38.40&card=Monzo" || echo "openurl failed"
+          shot 03-applepay-1s 1
+          shot 04-applepay-5s 4
+          xcrun simctl openurl "$UDID" "kerb://applepay?merchant=Greggs&amount=%C2%A38.40&card=Monzo" || true
+          shot 05-applepay-again 6
+
+      - name: Integration tests (fake data, screenshots)
+        if: hashFiles('budget/integration_test/*.dart') != ''
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
+        run: |
+          set -o pipefail
+          xcrun simctl uninstall "$UDID" "$BUNDLE_ID" || true
+          flutter drive --driver=test_driver/integration_test.dart \
+            --target=integration_test/kerb_smoke_test.dart -d "$UDID" 2>&1 | tee ../sim-out/integration.log
+
+      - name: Collect logs
+        if: always()
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
+        run: |
+          cp sim-build.log ../sim-out/ 2>/dev/null || true
+          xcrun simctl spawn "$UDID" log show --last 15m --style compact \
+            --predicate 'process == "Runner"' > ../sim-out/os-log.txt 2>/dev/null || true
+          ls -la ../sim-out
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: simulator-output
+          path: sim-out
+          retention-days: 7
