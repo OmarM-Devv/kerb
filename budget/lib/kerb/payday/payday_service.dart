@@ -17,7 +17,7 @@ Future<SafeToSpend?> loadSafeToSpend({
   if (settings == null || !settings.isConfigured) return null;
   final DateTime at = now ?? DateTime.now();
   final List<KerbTxn> list =
-      await txns.getRange(currentPayPeriod(settings, at));
+      await txns.getRange(budgetFetchRange(settings, at));
   final held = await readReserve(
       store ?? KerbStore.instance, currentPayPeriod(settings, at));
   return computeSafeToSpend(settings, list, at, heldPence: held);
