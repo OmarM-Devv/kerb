@@ -7,6 +7,8 @@
 //   flutter drive --driver=test_driver/integration_test.dart \
 //     --target=integration_test/kerb_smoke_test.dart -d <simulator>
 
+import 'dart:ui' as ui;
+
 import 'package:budget/kerb/categorise/categoriser.dart';
 import 'package:budget/kerb/kerb_store.dart';
 import 'package:budget/kerb/monzo/cashew_monzo_ledger.dart';
@@ -19,6 +21,7 @@ import 'package:budget/kerb/payday/payday_math.dart';
 import 'package:budget/kerb/payday/payday_store.dart';
 import 'package:budget/main.dart' as app;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
@@ -99,8 +102,22 @@ void main() {
 
   Future<void> shot(WidgetTester tester, String name) async {
     await settle(tester, 1);
+    // Capture Flutter's own layer tree: the native screenshot path on the
+    // simulator only returned the launch screen.
     try {
-      await binding.takeScreenshot(name);
+      final RenderView view = tester.binding.renderViews.first;
+      final OffsetLayer layer = view.debugLayer! as OffsetLayer;
+      final List<int>? bytes = await tester.runAsync(() async {
+        final ui.Image image = await layer.toImage(
+            Offset.zero & view.size,
+            pixelRatio: view.flutterView.devicePixelRatio);
+        final data = await image.toByteData(format: ui.ImageByteFormat.png);
+        return data!.buffer.asUint8List().toList();
+      });
+      binding.reportData ??= <String, dynamic>{};
+      (binding.reportData!['screenshots'] ??= <dynamic>[]) as List<dynamic>;
+      (binding.reportData!['screenshots'] as List<dynamic>)
+          .add(<String, dynamic>{'screenshotName': name, 'bytes': bytes});
     } catch (e) {
       problems.add("screenshot $name failed: $e");
     }
