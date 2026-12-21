@@ -15,6 +15,7 @@ import 'dart:math' as math;
 
 import 'package:budget/kerb/payday/dates.dart';
 import 'package:budget/kerb/payday/kerb_data.dart';
+import 'package:budget/kerb/payday/last_balance.dart';
 
 enum PaydayRule {
   /// Same date each month (clamped to the month's length).
@@ -254,7 +255,11 @@ class SafeToSpend {
     required this.setAside,
     required this.spent,
     required this.spentToday,
+    this.balance,
   });
+
+  /// Money in the Monzo account now (after money kept aside), when known.
+  final double? balance;
 
   final DateRange period;
   final DateTime today;
@@ -290,13 +295,36 @@ class SafeToSpend {
   /// Over the period budget by this much (0 when not overspent).
   double get overBy => isOverspent ? -remaining : 0;
 
-  /// Safe to spend per day from now to payday, recomputed as he spends.
+  /// The budget alone, ignoring the balance.
+  double get budgetPerDay => isOverspent ? 0 : _roundDown(remaining / daysLeft);
+
+  /// What the account balance alone allows per day, when known.
+  double? get balancePerDay {
+    final double? b = balance;
+    if (b == null) return null;
+    return b <= 0 ? 0 : _roundDown(b / daysLeft);
+  }
+
+  /// True when there's less money in the account than the budget assumes
+  /// (spending from savings or another account, pay short, bills taken).
+  bool get limitedByBalance {
+    final double? b = balancePerDay;
+    return b != null && b < budgetPerDay;
+  }
+
+  /// Safe to spend per day from now to payday, recomputed as he spends: the
+  /// budget, but never more than the money actually there.
   double get safeToSpendToday =>
-      isOverspent ? 0 : _roundDown(remaining / daysLeft);
+      limitedByBalance ? balancePerDay! : budgetPerDay;
 
   /// The daily allowance as it stood at the start of today.
   double get dailyAllowanceAtStartOfToday {
-    final double remainingAtStart = budget - (spent - spentToday);
+    double remainingAtStart = budget - (spent - spentToday);
+    final double? b = balance;
+    // Today's spending already left the account: add it back.
+    if (b != null && b + spentToday < remainingAtStart) {
+      remainingAtStart = b + spentToday;
+    }
     return remainingAtStart <= 0 ? 0 : _roundDown(remainingAtStart / daysLeft);
   }
 
@@ -362,7 +390,8 @@ double _roundDown(double v) => (v * 100 + 1e-6).floorToDouble() / 100;
 /// Pure safe-to-spend calculation from [txns] (any range covering the period;
 /// transactions outside the period are ignored).
 SafeToSpend computeSafeToSpend(
-    PaydaySettings s, Iterable<KerbTxn> txns, DateTime now,{int heldPence=0}) {
+    PaydaySettings s, Iterable<KerbTxn> txns, DateTime now,
+    {int heldPence = 0, LastBalance? balance}) {
   final DateTime today = dateOnly(now);
   final DateRange period = budgetPayPeriod(s, txns, today);
   double spent = 0;
@@ -394,5 +423,8 @@ SafeToSpend computeSafeToSpend(
     setAside: s.setAside+heldPence/100,
     spent: spent,
     spentToday: spentToday,
+    balance: balance == null
+        ? null
+        : balance.availableNow(txns) - s.setAside - heldPence / 100,
   );
 }

@@ -14,6 +14,7 @@ import 'package:budget/kerb/home/home_summary_math.dart';
 import 'package:budget/kerb/kerb_store.dart';
 import 'package:budget/kerb/payday/dates.dart';
 import 'package:budget/kerb/payday/kerb_data.dart';
+import 'package:budget/kerb/payday/last_balance.dart';
 import 'package:budget/kerb/payday/money.dart';
 import 'package:budget/kerb/payday/payday_math.dart';
 import 'package:budget/kerb/payday/payday_store.dart';
@@ -49,6 +50,7 @@ class _KerbHomeSummaryViewState extends State<KerbHomeSummaryView> {
   List<CategoryCap> _caps = const [];
   List<KerbTxn> _txns = const [];
   Map<String, String> _names = const {};
+  LastBalance? _balance;
 
   DateRange? _range;
   DateTime? _rangeDay;
@@ -81,8 +83,11 @@ class _KerbHomeSummaryViewState extends State<KerbHomeSummaryView> {
   Future<void> _reload() async {
     final PaydaySettings? payday = await PaydayStore(widget.store).load();
     final List<CategoryCap> caps = await CapsStore(widget.store).loadCaps();
+    final LastBalance? balance =
+        await LastBalance.load(widget.store ?? KerbStore.instance, _now());
     if (!mounted) return;
     setState(() {
+      _balance = balance;
       _payday = payday;
       _caps = caps;
       _loaded = true;
@@ -129,6 +134,7 @@ class _KerbHomeSummaryViewState extends State<KerbHomeSummaryView> {
     final HomeSummaryData data = computeHomeSummary(
       payday: _payday,
       heldPence:widget.heldPence,
+      balance: _balance,
       caps: _caps,
       txns: _txns,
       categoryNames: _names,
@@ -281,6 +287,15 @@ class _BudgetBody extends StatelessWidget {
         const SizedBox(height: 2),
         Text(daysUntilPaydayText(budget),
             style: text.bodyMedium?.copyWith(color: fg)),
+        if (budget.limitedByBalance && !budget.isOverspent) ...[
+          const SizedBox(height: 4),
+          Text(
+            "Limited by your Monzo balance (${formatGbp(budget.balance! < 0 ? 0 : budget.balance!)} "
+            "after money set aside)",
+            key: const ValueKey("kerbLimitedByBalance"),
+            style: text.bodySmall?.copyWith(color: fg),
+          ),
+        ],
         if (budget.isOverspent) ...[
           const SizedBox(height: 8),
           Row(

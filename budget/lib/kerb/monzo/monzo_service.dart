@@ -11,6 +11,8 @@ import 'package:budget/kerb/kerb_store.dart';
 import 'package:budget/kerb/monzo/monzo_api.dart';
 import 'package:budget/kerb/monzo/monzo_models.dart';
 import 'package:budget/kerb/monzo/monzo_state.dart';
+import 'package:budget/kerb/payday/last_balance.dart';
+import 'package:budget/kerb/payday/payday_store.dart';
 import 'package:budget/kerb/monzo/monzo_sync.dart';
 import 'package:budget/kerb/monzo/own_accounts.dart';
 import 'package:budget/kerb/monzo/secret_store.dart';
@@ -381,6 +383,9 @@ class MonzoService {
     final String? accountId = await api.secrets.read(MonzoSecretKeys.accountId);
     if (accountId == null) return null;
     _balance = await api.getBalance(accountId);
+    // Kerb: safe to spend never exceeds what's in the account.
+    await LastBalance.save(store, _balance!.balancePence, _now());
+    kerbBudgetSettingsChanged.value++;
     status.value = status.value.copyWith(balance: _balance);
     return _balance;
   }
