@@ -97,7 +97,12 @@ void main() {
         anchorDate: DateTime(2025, 2, 1),
         countOvertime: true);
     final f = Forecast(s, [], 2500, [], rules, now, {});
-    expect(f.current.savings, 154000);
+    expect(f.current.balance, 154000);
+    // No history: Kerb can't know his everyday costs, so it suggests nothing.
+    expect(f.current.hasHistory, isFalse);
+    expect(f.current.savings, 0);
+    expect(paydayMessage(f.current, formatGbpCompact),
+        allOf(contains('full pay cycle'), isNot(contains('Move'))));
     expect(f.upcoming(1).single.period.start, DateTime(2025, 3, 1));
     final holiday = Forecast(
         pay.copyWith(
@@ -209,5 +214,62 @@ void main() {
     final after = ReminderSchedule(f, DateTime(2025, 2, 2), first.records);
     expect(after.immediate, isNull);
     expect(PayPlan.fromJson(after.records[f.period.key]).savings, 43200);
+  });
+
+  test('everyday spending (groceries, transport, rent by transfer) is reserved '
+      'before savings, so ordinary spending never shows as over budget', () {
+    // Regression: the plan used to subtract only bills, subscriptions, caps
+    // and food out. With £1,500 pay it planned ~£1,317 of savings, leaving
+    // £183 for a whole month and showing "safe to spend £0.00".
+    const s = PaydaySettings(
+        dayOfMonth: 1,
+        weekendToPreviousFriday: false,
+        skipBankHolidays: false,
+        expectedIncome: 1500);
+    final history = [
+      for (int m = 10; m <= 12; m++) ...[
+        Entry(DateTime(2024, m, 1, 7), 'Fake Pay', 'Pay', 150000),
+        Entry(DateTime(2024, m, 2), 'Fake Landlord', 'Shopping', -60000,
+            source: 'transfers'),
+        for (int d = 3; d <= 27; d += 7) ...[
+          Entry(DateTime(2024, m, d), 'Fake Grocer', 'Groceries', -3000,
+              source: 'groceries'),
+          Entry(DateTime(2024, m, d + 1), 'Fake Taxi', 'Transit', -2000,
+              source: 'transport'),
+          Entry(DateTime(2024, m, d + 2), 'Fake Lunch', 'Dining', -900,
+              source: 'eating_out'),
+        ],
+      ],
+    ];
+    final f = Forecast(s, [], 2500, history, rules, DateTime(2025, 1, 1, 12), {});
+    final plan = f.current;
+    expect(plan.everydayCycles, 3);
+    // Per cycle: rent 600 + 4 x (30 + 20) = £800 of non-food spending must
+    // be reserved, whether it lands under subscriptions (regular same-day
+    // charges) or everyday spending. Food out is reserved separately.
+    expect(plan.subscriptions + plan.living, inInclusiveRange(78000, 84000));
+    expect(plan.savings,
+        150000 - plan.subscriptions - plan.living - plan.food - plan.bills);
+    expect(plan.savings, inInclusiveRange(55000, 62000));
+
+    // Spending like a normal month must not be "over budget".
+    final safe = computeSafeToSpend(
+        s,
+        [
+          KerbTxn(id: 'a', amount: -600, date: DateTime(2025, 1, 2), categoryPk: '3'),
+          KerbTxn(id: 'b', amount: -50, date: DateTime(2025, 1, 3), categoryPk: '2'),
+        ],
+        DateTime(2025, 1, 4, 12),
+        heldPence: plan.savings);
+    expect(safe.isOverspent, isFalse);
+    expect(safe.safeToSpendToday, greaterThan(0));
+
+    // A half-imported first cycle is not counted as a frugal month.
+    final partial = Forecast(s, [], 2500,
+        [Entry(DateTime(2024, 12, 20), 'Fake Grocer', 'Groceries', -1000)],
+        rules, DateTime(2025, 1, 1, 12), {});
+    expect(partial.current.everydayCycles, 0);
+    expect(partial.current.savings, 0);
+    expect(PayPlan.fromJson(plan.toJson()).toJson(), plan.toJson());
   });
 }
