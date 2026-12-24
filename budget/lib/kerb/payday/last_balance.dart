@@ -4,15 +4,22 @@
 
 import 'package:budget/kerb/kerb_store.dart';
 import 'package:budget/kerb/payday/kerb_data.dart';
+import 'package:budget/kerb/savings/reserve.dart';
 
 class LastBalance {
-  const LastBalance({required this.pence, required this.at});
+  const LastBalance(
+      {required this.pence, required this.at, this.plannedSavings = 0});
 
   /// Current account balance, without pots, in pence.
   final int pence;
 
   /// When Monzo reported it.
   final DateTime at;
+
+  /// How much of the money held back is planned savings, in pence. It may
+  /// already be in a pot, which Kerb can't tell, so the balance isn't
+  /// expected to still cover it.
+  final int plannedSavings;
 
   static const String storeKey = "monzo.lastBalance";
 
@@ -29,17 +36,20 @@ class LastBalance {
     final dynamic p = j?["p"];
     if (at == null || p is! int) return null;
     if (now.toUtc().difference(at.toUtc()) > maxAge) return null;
-    return LastBalance(pence: p, at: at.toUtc());
+    return LastBalance(
+        pence: p,
+        at: at.toUtc(),
+        plannedSavings: await readPlannedSavings(store, now));
   }
 
   /// The balance now: the synced figure less anything logged after it (an
   /// Apple Pay tap since the last sync).
-  double availableNow(Iterable<KerbTxn> txns) {
-    double pounds = pence / 100;
+  int availablePence(Iterable<KerbTxn> txns) {
+    int now = pence;
     for (final KerbTxn t in txns) {
       if (t.isTransfer) continue;
-      if (t.date.toUtc().isAfter(at)) pounds += t.amount;
+      if (t.date.toUtc().isAfter(at)) now += t.pence;
     }
-    return pounds;
+    return now;
   }
 }

@@ -11,10 +11,14 @@ class BillsPage extends StatelessWidget {
   const BillsPage({super.key});
 
   @override
-  Widget build(BuildContext context) => const PageFramework(
+  Widget build(BuildContext context) => PageFramework(
         title: "Bills",
         dragDownToDismiss: true,
-        listWidgets: [BillsBody()],
+        listWidgets: [
+          ListenableBuilder(
+              listenable: savings,
+              builder: (context, _) => BillsBody(plan: savings.bills)),
+        ],
       );
 }
 

@@ -109,17 +109,20 @@ class SavingsMonitor extends ChangeNotifier {
     BillPlan? plan;
     Shortfall? short;
     if (settings != null && settings.isConfigured) {
-      final txns = await const DbKerbSources()
-          .getRange(budgetFetchRange(settings, now));
+      final range = budgetFetchRange(settings, now);
+      final listed =
+          await BillsStore(store).loadTracked(currentPayPeriod(settings, now).start);
+      final txns = await const DbKerbSources().getRange(range.union(
+          DateRange(BillPlan.historyFrom(listed, range.start), range.end)));
       final period = budgetPayPeriod(settings, txns, now);
-      plan = BillPlan(await BillsStore(store).load(), txns, period, now);
+      plan = BillPlan(listed, txns, period, now);
       next = Forecast(settings, await CapsStore().loadCaps(), config.food,
           rows, rules, now, await store.getJson(choicesKey) ?? {},
-          payPeriod: period, listedUnpaid: plan.unpaidPence);
+          payPeriod: period, listed: plan);
       final balance = await LastBalance.load(store, now);
       if (balance != null) {
-        short = plan.shortfall(
-            ((balance.availableNow(txns) - settings.setAside) * 100).round());
+        short = plan.shortfall(balance.availablePence(txns) -
+            (settings.setAside * 100).round());
       }
     }
     _fund = await FundSettings.load(store);
@@ -130,15 +133,17 @@ class SavingsMonitor extends ChangeNotifier {
     forecast = next;
     loaded = true;
     notifyListeners();
+    final planned = await readPlannedSavings(store, now);
     await store.setJson(
         reserveKey,
         next == null
             ? null
-            : {
-                'start': next.period.key,
-                'end': isoDate(next.period.end),
-                'held': next.extraHeld
-              });
+            : reserveJson(next.period,
+                held: next.extraHeld, savings: next.current.savings));
+    // The home card reads planned savings along with the balance.
+    if (await readPlannedSavings(store, now) != planned) {
+      kerbBudgetSettingsChanged.value++;
+    }
     if (kIsWeb) return;
     try {
       await _reminders(next, now);

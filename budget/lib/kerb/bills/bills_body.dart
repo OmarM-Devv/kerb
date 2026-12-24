@@ -9,8 +9,11 @@ import 'package:budget/kerb/payday/money.dart';
 import 'package:flutter/material.dart';
 
 class BillsBody extends StatefulWidget {
-  const BillsBody({super.key, this.store});
+  const BillsBody({super.key, this.store, this.plan});
   final KerbStore? store;
+
+  /// What's due this pay period, to list what's still held back.
+  final BillPlan? plan;
 
   @override
   State<BillsBody> createState() => _BillsBodyState();
@@ -40,10 +43,36 @@ class _BillsBodyState extends State<BillsBody> {
     await _load();
   }
 
+  Future<void> _markPaid(BillDue d) async {
+    await _store.markPaid(d.bill.id, d.due);
+    await _load();
+  }
+
+  Widget _due(BillDue d, BillPlan plan) => ListTile(
+        title: Text("${d.bill.name} · ${formatGbpCompact(d.bill.pence / 100)}"),
+        subtitle: Text(d.lateOn(plan.today)
+            ? "Due ${formatShortDate(d.due)}, not seen leaving yet"
+            : "Due ${formatShortDate(d.due)}"),
+        trailing: TextButton(
+          key: ValueKey("markPaid-${d.bill.id}-${isoDate(d.due)}"),
+          onPressed: () => _markPaid(d),
+          child: const Text("Mark paid"),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     final List<Bill>? bills = _bills;
     if (bills == null) return const SizedBox(height: 200);
+    // The plan catches up a moment after a change here.
+    final Map<String, Set<String>> marked = {
+      for (final Bill b in bills) b.id: b.dismissed
+    };
+    final BillPlan? plan = widget.plan;
+    final List<BillDue> held = [
+      for (final BillDue d in plan?.unpaid ?? const <BillDue>[])
+        if (marked[d.bill.id]?.contains(isoDate(d.due)) == false) d
+    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -52,8 +81,19 @@ class _BillsBodyState extends State<BillsBody> {
           child: Text(
               "List every fixed payment: rent, money you send family, phone, "
               "subscriptions. Kerb holds back the ones due before payday, so "
-              "safe to spend never counts money that's already promised."),
+              "safe to spend never counts money that's already promised. "
+              "Moving home? Give the old rent a last date and the new one a "
+              "first date, and add the deposit as a one-off."),
         ),
+        if (held.isNotEmpty) ...[
+          const Padding(
+            padding: EdgeInsets.fromLTRB(18, 8, 18, 0),
+            child: Text("Held back until it leaves your account, or you say "
+                "it's paid:"),
+          ),
+          for (final BillDue d in held) _due(d, plan!),
+          const Divider(),
+        ],
         for (final Bill b in bills)
           ListTile(
             title: Text(b.name),
@@ -106,6 +146,8 @@ class _BillEditorState extends State<_BillEditor> {
       TextEditingController(text: _old?.keyword);
   late BillSchedule _schedule = _old?.schedule ?? BillSchedule.monthly;
   late DateTime? _anchor = _old?.anchor;
+  late DateTime? _start = _old?.start;
+  late DateTime? _end = _old?.end;
   String? _error;
 
   @override
@@ -120,6 +162,7 @@ class _BillEditorState extends State<_BillEditor> {
     final int pence = ((parseMoneyMagnitude(_amount.text) ?? 0) * 100).round();
     final int? day = int.tryParse(_day.text.trim());
     final bool monthly = _schedule == BillSchedule.monthly;
+    final bool once = _schedule == BillSchedule.once;
     final String? error = _name.text.trim().isEmpty
         ? "Give it a name."
         : pence <= 0
@@ -128,7 +171,12 @@ class _BillEditorState extends State<_BillEditor> {
                 ? "Enter a day from 1 to 31."
                 : !monthly && _anchor == null
                     ? "Pick a date it's due."
-                    : null;
+                    : !once &&
+                            _start != null &&
+                            _end != null &&
+                            _end!.isBefore(_start!)
+                        ? "The last date is before the first."
+                        : null;
     if (error != null) {
       setState(() => _error = error);
       return;
@@ -141,19 +189,48 @@ class _BillEditorState extends State<_BillEditor> {
       day: monthly ? day! : 1,
       anchor: monthly ? null : _anchor,
       keyword: _keyword.text.trim(),
+      start: once ? null : _start,
+      end: once ? null : _end,
+      added: _old == null ? dateOnly(DateTime.now()) : _old!.added,
+      dismissed: _old?.dismissed ?? const {},
     )));
   }
 
-  Future<void> _pickAnchor() async {
+  Future<void> _pick(DateTime? current, ValueChanged<DateTime> set) async {
     final DateTime now = DateTime.now();
+    DateTime first = DateTime(now.year - 2);
+    DateTime last = DateTime(now.year + 5);
+    if (current != null && current.isBefore(first)) first = current;
+    if (current != null && current.isAfter(last)) last = current;
     final DateTime? picked = await showDatePicker(
       context: context,
-      initialDate: _anchor ?? now,
-      firstDate: DateTime(now.year - 2),
-      lastDate: DateTime(now.year + 2),
+      initialDate: current ?? now,
+      firstDate: first,
+      lastDate: last,
     );
-    if (picked != null) setState(() => _anchor = dateOnly(picked));
+    if (picked != null) setState(() => set(dateOnly(picked)));
   }
+
+  /// An optional first or last date, with a button to clear it.
+  Widget _limit(String key, String label, String unset, DateTime? value,
+          ValueChanged<DateTime?> set) =>
+      Row(children: [
+        Expanded(
+          child: TextButton(
+            key: ValueKey(key),
+            onPressed: () => _pick(value, set),
+            child: Text(value == null
+                ? unset
+                : "$label ${formatShortDateWithYear(value)}"),
+          ),
+        ),
+        if (value != null)
+          IconButton(
+            tooltip: "Clear",
+            onPressed: () => setState(() => set(null)),
+            icon: const Icon(Icons.close),
+          ),
+      ]);
 
   @override
   Widget build(BuildContext context) => AlertDialog(
@@ -190,6 +267,8 @@ class _BillEditorState extends State<_BillEditor> {
                   DropdownMenuItem(
                       value: BillSchedule.fourWeekly,
                       child: Text("Every 4 weeks")),
+                  DropdownMenuItem(
+                      value: BillSchedule.once, child: Text("Once")),
                 ],
                 onChanged: (s) => setState(() => _schedule = s ?? _schedule),
               ),
@@ -200,25 +279,31 @@ class _BillEditorState extends State<_BillEditor> {
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(
                       labelText: "Day of the month",
-                      helperText: "Weekends and bank holidays count as due the "
-                          "working day before.",
+                      helperText: "On a weekend or bank holiday Kerb expects "
+                          "it the next working day.",
                       helperMaxLines: 2),
                 )
               else
                 TextButton(
                   key: const ValueKey("billAnchor"),
-                  onPressed: _pickAnchor,
+                  onPressed: () => _pick(_anchor, (d) => _anchor = d),
                   child: Text(_anchor == null
                       ? "Pick a date it's due"
                       : "Due ${formatShortDateWithYear(_anchor!)}"),
                 ),
+              if (_schedule != BillSchedule.once) ...[
+                _limit("billStart", "Starts", "First date (optional)", _start,
+                    (d) => _start = d),
+                _limit("billEnd", "Ends", "Last date (optional)", _end,
+                    (d) => _end = d),
+              ],
               TextField(
                 key: const ValueKey("billKeyword"),
                 controller: _keyword,
                 decoration: const InputDecoration(
                     labelText: "Payee in Monzo (optional)",
                     helperText: "Lets Kerb tick it off when it's paid. Without "
-                        "it, Kerb assumes it was paid on the due date.",
+                        "it, Kerb looks for the bill's name or exact amount.",
                     helperMaxLines: 3),
               ),
               if (_error != null)

@@ -291,6 +291,190 @@ void main() {
     });
   });
 
+  group('refunds', () {
+    const s = PaydaySettings(expectedIncome: 2000);
+    final now = DateTime(2027, 1, 31, 12); // Period 28 Jan to 25 Feb.
+    KerbTxn at(int day, double amount, String name, {String cat = '3'}) =>
+        KerbTxn(
+            id: '$day$amount$name',
+            amount: amount,
+            date: DateTime(2027, 1, day, 10),
+            categoryPk: cat,
+            incomeCategory: false,
+            name: name);
+    SafeToSpend of(List<KerbTxn> txns) => computeSafeToSpend(s, txns, now);
+
+    // Regression: £80 back from a shop left the £80 as spent.
+    test('money back from a shop reduces spending', () {
+      final r = of([at(29, -80, 'Fake Shoes'), at(30, 80, 'FAKE SHOES LTD')]);
+      expect(r.spent, 0);
+      expect(r.actualIncome, 0);
+      expect(r.safeToSpendToday, 76.92); // 2000 / 26
+      expect(of([at(29, -80, ''), at(30, 30, '')]).spent, 50);
+    });
+
+    test('money from someone else is not a refund', () {
+      final r = of([at(29, -900, 'Fake Landlord', cat: 't'),
+          at(30, 900, 'Fake Relative', cat: 't')]);
+      expect(r.spent, 900);
+      expect(r.actualIncome, 900);
+    });
+
+    test('never more than was spent there, nor below nothing spent', () {
+      final r = of([at(29, -10, 'Fake Friend'), at(30, 500, 'Fake Friend')]);
+      expect(r.spent, 0);
+      expect(r.actualIncome, 490);
+      // Bought last period, refunded in this one: only offsets spending.
+      final old = of([at(20, -80, 'Fake Shoes'), at(29, -50, 'Fake Grocer'),
+          at(30, 80, 'Fake Shoes')]);
+      expect(old.spent, 0);
+    });
+
+    test('a refund today does not change what today started with', () {
+      final r = of([at(29, -100, 'Fake Shoes'), at(31, -20, 'Fake Shoes'),
+          at(31, 100, 'Fake Shoes')]);
+      expect(r.spent, 20);
+      expect(r.spentToday, -80);
+      expect(r.dailyAllowanceAtStartOfToday, 73.07); // 1900 / 26
+      expect(r.leftForToday, 153.07);
+    });
+  });
+
+  group('pay change', () {
+    // Paid £1,500 on the 28th until 1 March 2027, then £2,000 on the last
+    // working day, with a £1,200 first payslip.
+    const old = PaydaySettings(expectedIncome: 1500, setAside: 100);
+    final change = PayChange(
+        from: d(2027, 3, 1),
+        rule: PaydayRule.lastWorkingDay,
+        incomePence: 200000,
+        firstPence: 120000);
+    final s = old.withChange(change);
+
+    test('the current period is untouched, the later ones follow the new pay',
+        () {
+      final now = DateTime(2027, 2, 3, 12);
+      final a = computeSafeToSpend(old, const [], now);
+      final b = computeSafeToSpend(s, const [], now);
+      expect(b.period, a.period);
+      expect(b.budget, a.budget);
+      expect(b.safeToSpendToday, a.safeToSpendToday);
+      expect(upcomingPaydays(s, now, 4).map(isoDate),
+          ['2027-02-26', '2027-03-31', '2027-04-30', '2027-05-28']);
+      double income(DateTime at) =>
+          computeSafeToSpend(s, const [], at).income;
+      expect(income(d(2027, 3, 30)), 1500); // Old pay lasts until 31 March.
+      expect(income(d(2027, 3, 31)), 1200);
+      expect(income(d(2027, 4, 29)), 1200);
+      expect(income(d(2027, 4, 30)), 2000);
+      expect(income(d(2028, 4, 30)), 2000);
+      expect(computeSafeToSpend(s, const [], d(2027, 4, 30)).setAside, 100);
+    });
+
+    test('every day belongs to one period, whichever rules meet', () {
+      for (final PaydayRule from in PaydayRule.values) {
+        for (final PaydayRule to in PaydayRule.values) {
+          for (int i = 0; i < 70; i++) {
+            final PaydaySettings mixed = PaydaySettings(
+                    rule: from,
+                    dayOfMonth: 1,
+                    anchorDate: d(2027, 1, 1),
+                    expectedIncome: 1500)
+                .withChange(PayChange(
+                    from: d(2027, 3, 1 + i),
+                    rule: to,
+                    dayOfMonth: 1,
+                    incomePence: 200000));
+            DateTime at = d(2027, 1, 15);
+            bool isNew = false;
+            while (at.isBefore(d(2027, 9, 1))) {
+              final DateRange p = currentPayPeriod(mixed, at);
+              expect(p.contains(at), isTrue);
+              expect(lastPayday(mixed, p.lastDay), p.start);
+              expect(p.lengthInDays, inInclusiveRange(1, 66));
+              final bool nowNew = mixed.payFor(at).expectedIncome == 2000;
+              expect(isNew && !nowNew, isFalse, reason: 'never goes back');
+              isNew = nowNew;
+              at = p.end;
+            }
+            expect(isNew, isTrue);
+          }
+        }
+      }
+    });
+
+    test('a new payday moved back before the change date still counts once',
+        () {
+      // 1 May 2027 is a Saturday: paid Fri 30 April under either rule.
+      final moved = const PaydaySettings(dayOfMonth: 1, expectedIncome: 1500)
+          .withChange(PayChange(
+              from: d(2027, 5, 1), dayOfMonth: 1, incomePence: 200000));
+      expect(upcomingPaydays(moved, d(2027, 4, 2), 2).map(isoDate),
+          ['2027-04-30', '2027-06-01']);
+      expect(moved.payFor(d(2027, 4, 30)).expectedIncome, 2000);
+      expect(moved.payFor(d(2027, 4, 29)).expectedIncome, 1500);
+    });
+
+    test('4-weekly counts from the change; an empty amount keeps the pay', () {
+      final weekly = old.withChange(
+          PayChange(from: d(2027, 3, 12), rule: PaydayRule.fourWeekly));
+      expect(upcomingPaydays(weekly, d(2027, 2, 27), 3).map(isoDate),
+          ['2027-03-12', '2027-04-09', '2027-05-07']);
+      expect(weekly.payFor(d(2027, 4, 1)).expectedIncome, 1500);
+    });
+
+    test('pay on the last old payday is not early pay for the new one', () {
+      final close = old.withChange(PayChange(
+          from: d(2027, 3, 1), dayOfMonth: 5, incomePence: 200000));
+      KerbTxn paid(DateTime at, double amount) => KerbTxn(
+          id: '$at', amount: amount, date: at, categoryPk: '11',
+          incomeCategory: true);
+      final feb = [paid(DateTime(2027, 2, 26, 6), 1500)];
+      expect(budgetPayPeriod(close, feb, d(2027, 2, 27)),
+          DateRange(d(2027, 2, 26), d(2027, 3, 5)));
+      // New pay a day early starts the new period with the new amount.
+      final r = computeSafeToSpend(
+          close, [...feb, paid(DateTime(2027, 3, 4, 6), 2000)], d(2027, 3, 4));
+      expect(r.period, DateRange(d(2027, 3, 4), d(2027, 4, 5)));
+      expect(r.income, 2000);
+    });
+
+    test('once regular, the new pay replaces the old settings', () {
+      expect(s.settled(d(2027, 3, 31)).change, isNotNull);
+      final PaydaySettings done = s.settled(d(2027, 4, 30));
+      expect(done.change, isNull);
+      expect(done.expectedIncome, 2000);
+      expect(done.rule, PaydayRule.lastWorkingDay);
+      expect(done.setAside, 100);
+      expect(
+          old
+              .withChange(change.copyWith(firstPence: 0))
+              .settled(d(2027, 3, 31))
+              .change,
+          isNull);
+    });
+
+    test('saved, and settings from before this load unchanged', () {
+      final PaydaySettings back = PaydaySettings.fromJson(s.toJson());
+      expect(back.change!.toJson(), change.toJson());
+      const saved = {
+        'rule': 'lastWorkingDay',
+        'dayOfMonth': 28,
+        'weekendToPreviousFriday': true,
+        'skipBankHolidays': true,
+        'anchorDate': null,
+        'expectedIncome': 1500.0,
+        'expectedOvertime': 0.0,
+        'countOvertime': false,
+        'setAside': 100.0,
+        'useActualIncomeIfHigher': false,
+      };
+      expect(PaydaySettings.fromJson(saved).toJson(), saved);
+      expect(PaydaySettings.fromJson({...saved, 'change': {'from': 'x'}}).change,
+          isNull);
+    });
+  });
+
   test('settings survive a JSON round trip', () {
     final PaydaySettings s = PaydaySettings(
       rule: PaydayRule.fourWeekly,

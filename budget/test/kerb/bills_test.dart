@@ -32,19 +32,39 @@ void main() {
     List<String> dues(Bill b, DateTime from, DateTime to) =>
         occurrences(b, DateRange(from, to)).map(isoDate).toList();
 
-    test("monthly, moved before weekends and bank holidays", () {
+    test("monthly, on the date he typed even on a bank holiday", () {
       const Bill first = Bill(id: "a", name: "A", pence: 1, day: 1);
       // 1 Jan 2027 is a bank holiday (Friday); 1 May 2027 is a Saturday.
       expect(dues(first, DateTime(2026, 12, 20), DateTime(2027, 3, 2)),
-          ["2026-12-31", "2027-02-01", "2027-03-01"]);
+          ["2027-01-01", "2027-02-01", "2027-03-01"]);
       expect(dues(first, DateTime(2027, 4, 20), DateTime(2027, 5, 10)),
-          ["2027-04-30"]);
+          ["2027-05-01"]);
     });
 
     test("day 31 is clamped to short months", () {
       const Bill last = Bill(id: "a", name: "A", pence: 1, day: 31);
       expect(dues(last, DateTime(2027, 2, 1), DateTime(2027, 4, 1)),
-          ["2027-02-26", "2027-03-31"]);
+          ["2027-02-28", "2027-03-31"]);
+    });
+
+    test("start, end and one-off dates limit when it's due", () {
+      final Bill b = Bill(
+          id: "a",
+          name: "A",
+          pence: 1,
+          day: 10,
+          start: DateTime(2027, 2, 10),
+          end: DateTime(2027, 4, 9));
+      expect(dues(b, DateTime(2027), DateTime(2028)),
+          ["2027-02-10", "2027-03-10"]);
+      final Bill once = Bill(
+          id: "o",
+          name: "O",
+          pence: 1,
+          schedule: BillSchedule.once,
+          anchor: DateTime(2027, 2, 14));
+      expect(dues(once, DateTime(2027), DateTime(2028)), ["2027-02-14"]);
+      expect(dues(once, DateTime(2027, 2, 15), DateTime(2028)), isEmpty);
     });
 
     test("weekly and 4-weekly, from a past or future anchor", () {
@@ -93,8 +113,7 @@ void main() {
 
     test("due before payday is held; after payday is not", () {
       expect(plan([rent], []).unpaidPence, 50000);
-      const Bill later = Bill(id: "l", name: "Later", pence: 900, day: 27);
-      // 27 Feb is a Saturday: due Fri 26 Feb, which is payday itself.
+      const Bill later = Bill(id: "l", name: "Later", pence: 900, day: 26);
       expect(plan([later], []).unpaid, isEmpty);
     });
 
@@ -122,12 +141,92 @@ void main() {
       expect(plan([rent, twin], [a, b], DateTime(2027, 2, 11)).unpaidPence, 0);
     });
 
-    test("late bills: held 3 days if recognisable, else assumed paid", () {
-      const Bill blind = Bill(id: "b", name: "Blind", pence: 1000, day: 10);
-      expect(plan([rent, blind], [], DateTime(2027, 2, 10)).unpaidPence, 51000);
-      expect(plan([rent, blind], [], DateTime(2027, 2, 11)).unpaidPence, 50000);
-      expect(plan([rent, blind], [], DateTime(2027, 2, 13)).unpaidPence, 50000);
-      expect(plan([rent, blind], [], DateTime(2027, 2, 14)).unpaidPence, 0);
+    // Regression: due Easter Sunday, moved to Thu 25 Mar, dropped on Mon 29
+    // Mar and never ticked off when it left on Tue 30 Mar.
+    test("rent due over Easter stays held until it leaves", () {
+      const Bill easter = Bill(
+          id: "e", name: "Rent", pence: 90000, day: 28, keyword: "lettings");
+      final DateRange cycle =
+          DateRange(DateTime(2027, 3, 15), DateTime(2027, 4, 15));
+      BillPlan on(int day, [List<KerbTxn> txns = const []]) =>
+          BillPlan([easter], txns, cycle, DateTime(2027, 3, day, 12));
+      for (final int day in [16, 28, 29, 30, 31]) {
+        expect(on(day).unpaidPence, 90000, reason: "$day Mar");
+      }
+      expect(on(30).unpaid.single.lateOn(DateTime(2027, 3, 30)), isFalse);
+      expect(on(31).unpaid.single.lateOn(DateTime(2027, 3, 31)), isTrue);
+      final BillPlan paid =
+          on(30, [out(DateTime(2027, 3, 30), 900, "Fake Lettings")]);
+      expect(paid.dues.single.paid, isTrue);
+      expect(paid.unpaidPence, 0);
+      expect(paid.cyclePence, 90000);
+    });
+
+    test("a late bill stays held into the next pay period until settled", () {
+      final Bill tracked = rent.copyWith(added: DateTime(2027, 1, 29));
+      final DateRange next =
+          DateRange(DateTime(2027, 2, 26), DateTime(2027, 3, 25));
+      final DateTime day = DateTime(2027, 3, 2, 12);
+      final KerbTxn coffee = out(DateTime(2027, 1, 30), 3, "Fake Cafe");
+      BillPlan on(Bill b, [KerbTxn? t]) =>
+          BillPlan([b], [coffee, if (t != null) t], next, day);
+      List<String> unpaid(BillPlan p) =>
+          p.unpaid.map((d) => isoDate(d.due)).toList();
+      expect(unpaid(on(tracked)), ["2027-02-10", "2027-03-10"]);
+      expect(on(tracked).cyclePence, 100000);
+      // Paid late in the old period: no longer this pay's problem.
+      final BillPlan before =
+          on(tracked, out(DateTime(2027, 2, 20), 500, "Landlord"));
+      expect(unpaid(before), ["2027-03-10"]);
+      expect(before.cyclePence, 50000);
+      // Paid late in this period: comes out of this pay.
+      final BillPlan now =
+          on(tracked, out(DateTime(2027, 3, 1), 500, "Landlord"));
+      expect(unpaid(now), ["2027-03-10"]);
+      expect(now.cyclePence, 100000);
+      expect(unpaid(on(tracked.copyWith(dismissed: {"2027-02-10"}))),
+          ["2027-03-10"]);
+      // Without history from back then, Kerb can't say it wasn't paid.
+      expect(unpaid(BillPlan([tracked], [], next, day)), ["2027-03-10"]);
+      expect(BillPlan.historyFrom([tracked], next.start),
+          DateTime(2027, 1, 19));
+    });
+
+    test("a bill listed after its due date isn't chased for it", () {
+      final Bill added = rent.copyWith(added: DateTime(2027, 2, 15));
+      expect(plan([added], [], DateTime(2027, 2, 16)).unpaid, isEmpty);
+    });
+
+    test("no payee: paid by name or exact amount, else held", () {
+      const Bill blind = Bill(id: "b", name: "Gym", pence: 1000, day: 10);
+      final DateTime later = DateTime(2027, 2, 20);
+      int held(List<KerbTxn> txns) => plan([blind], txns, later).unpaidPence;
+      expect(held([]), 1000);
+      expect(held([out(DateTime(2027, 2, 16), 10.5, "Fake Gym")]), 0);
+      expect(held([out(DateTime(2027, 2, 12), 10, "Someone")]), 0);
+      expect(held([out(DateTime(2027, 2, 14), 10, "Someone")]), 1000);
+      expect(held([out(DateTime(2027, 2, 10), 10.5, "Someone")]), 1000);
+      final BillPlan marked =
+          plan([blind.copyWith(dismissed: {"2027-02-10"})], [], later);
+      expect(marked.unpaid, isEmpty);
+    });
+
+    test("moving home: both rents and the deposit are held, then drop out", () {
+      final List<Bill> bills = [
+        Bill(id: "old", name: "Old rent", pence: 60000, day: 1,
+            keyword: "oldlet", end: DateTime(2027, 2, 1)),
+        Bill(id: "new", name: "New rent", pence: 70000, day: 15,
+            keyword: "newlet", start: DateTime(2027, 2, 15)),
+        Bill(id: "dep", name: "Deposit", pence: 80000,
+            schedule: BillSchedule.once, anchor: DateTime(2027, 2, 8)),
+      ];
+      final DateTime payday = DateTime(2027, 1, 28, 12);
+      expect(plan(bills, [], payday).unpaidPence, 210000);
+      final DateRange next =
+          DateRange(DateTime(2027, 2, 26), DateTime(2027, 3, 25));
+      final BillPlan after = BillPlan(bills, const [], next, next.start);
+      expect(after.unpaid.map((d) => d.bill.id), ["new"]);
+      expect(after.unpaidPence, 70000);
     });
 
     test("shortfall names the first bill not covered", () {
@@ -144,17 +243,98 @@ void main() {
   });
 
   group("safe to spend", () {
-    Forecast forecast(List<Entry> rows, {int listed = 0, DateRange? cycle}) =>
+    Forecast forecast(List<Entry> rows,
+            {List<Bill> listed = const [], DateRange? cycle}) =>
         Forecast(settings, const [], 0, rows, FoodRules({}), now, {},
-            listedUnpaid: listed, payPeriod: cycle);
+            listed: BillPlan(
+                listed,
+                [
+                  for (final Entry e in rows)
+                    KerbTxn(
+                        id: "${e.when}${e.name}",
+                        amount: e.pence / 100,
+                        date: e.when,
+                        categoryPk: "x",
+                        name: e.name)
+                ],
+                cycle ?? period,
+                now),
+            payPeriod: cycle);
     Entry bill(DateTime d, int pence) =>
         Entry(d, "Fake Energy", "Bills", -pence, source: "bills");
 
-    test("listed and detected bills are not both held", () {
+    // Regression: only the larger of the two was held, so £60 of energy
+    // disappeared behind £500 of listed rent.
+    test("listed and detected bills are both held, the same one once", () {
       final List<Entry> rows = [bill(DateTime(2027, 1, 10), 6000)];
-      expect(forecast(rows).billsHeld, 6000);
-      expect(forecast(rows, listed: 6000).billsHeld, 6000);
-      expect(forecast(rows, listed: 56000).billsHeld, 56000);
+      int held(List<Bill> listed) => forecast(rows, listed: listed).billsHeld;
+      expect(held([]), 6000);
+      expect(held([rent]), 56000);
+      const Bill energy = Bill(
+          id: "e", name: "Power", pence: 6000, day: 12, keyword: "energy");
+      expect(held([energy]), 6000);
+      expect(held([rent, energy]), 56000);
+      // Listed under another name: the same amount on the day it's due.
+      const Bill vague = Bill(id: "v", name: "Heating", pence: 6000, day: 11);
+      expect(held([vague]), 6000);
+      // Only one of two payments of the same amount is that bill.
+      final Entry twin = Entry(DateTime(2027, 1, 11), "Fake Water", "Bills",
+          -6000,
+          source: "bills");
+      expect(forecast([...rows, twin], listed: [vague]).billsHeld, 12000);
+      // A dearer payment due then to the same payee is the same bill.
+      const Bill rise = Bill(
+          id: "e", name: "Power", pence: 9000, day: 12, keyword: "energy");
+      expect(held([rise]), 9000);
+    });
+
+    // Regression: old rent stayed reserved for 45 days after the last
+    // payment, then for the rest of that pay cycle as an ordinary bill.
+    test("rent stops being held once it stops or reaches its last date", () {
+      Entry old(int month) =>
+          Entry(DateTime(2027, month, 1), "Fake Oldlet", "Bills", -70000,
+              source: "bills");
+      int held(List<Entry> rows, DateTime at, {DateTime? end}) => Forecast(
+          settings, const [], 0, rows, FoodRules({}), at, {},
+          listed: BillPlan([
+            if (end != null)
+              Bill(id: "o", name: "Rent", pence: 70000, day: 1,
+                  keyword: "oldlet", end: end)
+          ], const [], currentPayPeriod(settings, at), at)).billsHeld;
+      final List<Entry> regular = [old(-1), old(0), old(1)];
+      expect(held(regular, DateTime(2027, 2, 5, 12)), 70000);
+      expect(held(regular, DateTime(2027, 2, 6, 12)), 0);
+      expect(held([old(1)], DateTime(2027, 2, 6, 12)), 0);
+      expect(
+          held(regular, DateTime(2027, 1, 28, 12), end: DateTime(2027, 1, 31)),
+          0);
+    });
+
+    test("savings advice leaves enough for a newly listed bill", () {
+      const PaydaySettings pay = PaydaySettings(expectedIncome: 2000);
+      final DateTime payday = DateTime(2027, 1, 28, 12);
+      // £600 a cycle of irregular groceries, and nothing about rent yet.
+      final List<Entry> rows = [
+        for (final (int m, int d) in [(-2, 28), (-1, 3), (0, 9), (1, 2)])
+          Entry(DateTime(2027, m, d), "Fake Grocer", "Groceries", -60000,
+              source: "groceries")
+      ];
+      Forecast on(List<Bill> bills) => Forecast(
+          pay, const [], 0, rows, FoodRules({}), payday, {},
+          listed: BillPlan(bills, const [], currentPayPeriod(pay, payday),
+              payday));
+      final int before = on([]).current.savings;
+      const Bill newRent = Bill(
+          id: "n", name: "Rent", pence: 90000, day: 1, keyword: "newlet");
+      final Forecast f = on([newRent]);
+      expect(f.current.bills, 90000);
+      expect(f.current.savings, before - 90000);
+      expect(f.listed!.shortfall(200000 - f.current.savings), isNull);
+      expect(f.upcoming(1).single.bills, 90000);
+      final Bill ending = Bill(
+          id: "n", name: "Rent", pence: 90000, day: 1, keyword: "newlet",
+          end: DateTime(2027, 2, 1));
+      expect(on([ending]).upcoming(1).single.bills, 0);
     });
 
     test("a listed bill lowers both the budget and the balance figure", () {
@@ -164,7 +344,7 @@ void main() {
               heldPence: held, balance: b)
           .safeToSpendToday;
       final LastBalance balance = LastBalance(pence: 60000, at: now.toUtc());
-      final int held = forecast([], listed: 50000).extraHeld;
+      final int held = forecast([], listed: [rent]).extraHeld;
       // 23 days left: (1500 - 500) / 23, then (600 - 500) / 23.
       expect(safe(held, none), 43.47);
       expect(safe(held, balance), 4.34);
@@ -210,6 +390,66 @@ void main() {
       expect(ReminderSchedule(f, day, first.records).immediate, isNull);
     });
 
+    // Regression: pay on 18 Dec for a 24 Dec payday, with £700 rent to come.
+    // Rent due between the two dates was missed, and as that pay lasts to 28
+    // Jan it has to cover January's rent on the 22nd as well.
+    test("early pay never makes rent look spendable", () {
+      const PaydaySettings pay = PaydaySettings(expectedIncome: 2000);
+      // What's left to spend, with rent paid on [day] of the last [months].
+      double left(int day, int months, DateTime at,
+          {bool decemberPaid = false, Bill? listed}) {
+        final List<Entry> rows = [
+          Entry(DateTime(2026, 9, 1), "Fake Start", "Other", 100),
+          Entry(DateTime(2026, 11, 27), "Fake Pay", "Income", 200000),
+          Entry(DateTime(2026, 12, 18), "Fake Pay", "Income", 200000),
+          for (int m = 0; m < months; m++)
+            Entry(DateTime(2026, 11 - m, day), "Fake Landlord", "Bills", -70000,
+                source: "bills"),
+          if (decemberPaid)
+            Entry(DateTime(2026, 12, day), "Fake Landlord", "Bills", -70000,
+                source: "bills"),
+        ];
+        final List<KerbTxn> txns = [
+          for (final Entry e in rows)
+            KerbTxn(
+                id: "${e.when}",
+                amount: e.pence / 100,
+                date: e.when,
+                categoryPk: "x",
+                incomeCategory: e.pence > 0,
+                name: e.name)
+        ];
+        final DateRange cycle = budgetPayPeriod(pay, txns, at);
+        expect(cycle, DateRange(DateTime(2026, 12, 18), DateTime(2027, 1, 28)));
+        final Forecast f = Forecast(
+            pay, const [], 0, rows, FoodRules({}), at, {},
+            payPeriod: cycle,
+            listed: BillPlan(
+                [if (listed != null) listed], txns, cycle, at));
+        return computeSafeToSpend(pay, txns, at,
+                heldPence: f.extraHeld,
+                balance: LastBalance(
+                    pence: 200000 - (decemberPaid ? 70000 : 0),
+                    at: at.toUtc(),
+                    plannedSavings: f.current.savings))
+            .remaining +
+            f.current.savings / 100;
+      }
+
+      final DateTime soon = DateTime(2026, 12, 21, 12);
+      final DateTime after = DateTime(2026, 12, 23, 12);
+      for (final int months in [1, 3]) {
+        expect(left(28, months, soon), 1300);
+        expect(left(22, months, soon), 600);
+        expect(left(22, months, after, decemberPaid: true), 600);
+      }
+      const Bill rent = Bill(
+          id: "r", name: "Rent", pence: 70000, day: 22, keyword: "landlord");
+      expect(left(22, 3, soon, listed: rent), 600);
+      expect(left(22, 3, after, listed: rent, decemberPaid: true), 600);
+      expect(left(22, 0, soon, listed: rent), 600);
+    });
+
     test("without early pay the cycle is the scheduled one", () {
       final Forecast f = forecast([], cycle: period);
       expect(f.paidEarly, isFalse);
@@ -233,6 +473,21 @@ void main() {
     final List<Bill> back = await bills.load();
     expect(back.map((b) => b.name), ["New rent", "Weekly"]);
     expect(back.last.anchor, DateTime(2027, 2, 5));
+    // Bills from before Kerb noted when they were listed.
+    expect(back.map((b) => b.added), [null, null]);
+    expect((await bills.loadTracked(DateTime(2027, 1, 28))).first.added,
+        DateTime(2027, 1, 28));
+    expect((await bills.loadTracked(DateTime(2027, 2, 26))).first.added,
+        DateTime(2027, 1, 28));
+    await bills.markPaid("w", DateTime(2027, 2, 5));
+    expect((await bills.load()).last.dismissed, {"2027-02-05"});
+    final Bill dated = Bill(
+        id: "d",
+        name: "Dated",
+        pence: 1,
+        start: DateTime(2027, 2, 1),
+        end: DateTime(2027, 6, 1));
+    expect(Bill.fromJson(dated.toJson())!.toJson(), dated.toJson());
     await bills.remove("r");
     expect((await bills.load()).single.id, "w");
     await store.setJson(BillsStore.key, {
@@ -287,5 +542,55 @@ void main() {
     await tester.tap(find.text("Delete"));
     await tester.pumpAndSettle();
     expect(await BillsStore(store).load(), isEmpty);
+  });
+
+  testWidgets("a one-off cost, and marking a late bill paid", (tester) async {
+    final InMemoryKerbStore store = InMemoryKerbStore();
+    await BillsStore(store).put(rent);
+    final BillPlan plan =
+        BillPlan([rent], const [], period, DateTime(2027, 2, 16));
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: SingleChildScrollView(
+                child: BillsBody(store: store, plan: plan)))));
+    await tester.pumpAndSettle();
+    expect(find.text("Due Wed 10 Feb, not seen leaving yet"), findsOneWidget);
+    await tester.tap(find.text("Mark paid"));
+    await tester.pumpAndSettle();
+    expect(find.text("Mark paid"), findsNothing);
+    expect((await BillsStore(store).load()).single.dismissed, {"2027-02-10"});
+
+    // Editing keeps the mark, and can end the bill.
+    await tester.tap(find.text("Rent"));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey("billEnd")));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text("OK"));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text("Save"));
+    await tester.pumpAndSettle();
+    final Bill ended = (await BillsStore(store).load()).single;
+    expect(ended.end, dateOnly(DateTime.now()));
+    expect(ended.dismissed, {"2027-02-10"});
+
+    await tester.tap(find.byKey(const ValueKey("kerbAddBill")));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey("billName")), "Deposit");
+    await tester.enterText(find.byKey(const ValueKey("billAmount")), "800");
+    await tester.tap(find.byKey(const ValueKey("billSchedule")));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text("Once").last);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey("billEnd")), findsNothing);
+    await tester.tap(find.byKey(const ValueKey("billAnchor")));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text("OK"));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text("Save"));
+    await tester.pumpAndSettle();
+    final Bill deposit = (await BillsStore(store).load()).last;
+    expect(deposit.schedule, BillSchedule.once);
+    expect(deposit.anchor, dateOnly(DateTime.now()));
+    expect(deposit.added, dateOnly(DateTime.now()));
   });
 }

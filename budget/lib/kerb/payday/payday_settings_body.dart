@@ -37,6 +37,8 @@ class _PaydaySettingsBodyState extends State<PaydaySettingsBody> {
   final TextEditingController _income = TextEditingController();
   final TextEditingController _overtime = TextEditingController();
   final TextEditingController _setAside = TextEditingController();
+  final TextEditingController _newIncome = TextEditingController();
+  final TextEditingController _firstPay = TextEditingController();
 
   DateTime _now() => (widget.clock ?? DateTime.now)();
 
@@ -51,18 +53,23 @@ class _PaydaySettingsBodyState extends State<PaydaySettingsBody> {
     _income.dispose();
     _overtime.dispose();
     _setAside.dispose();
+    _newIncome.dispose();
+    _firstPay.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
     final PaydaySettings s =
-        await PaydayStore(widget.store).load() ?? const PaydaySettings();
+        (await PaydayStore(widget.store).load() ?? const PaydaySettings())
+            .settled(_now());
     if (!mounted) return;
     setState(() {
       _s = s;
       _income.text = _moneyText(s.expectedIncome);
       _overtime.text = _moneyText(s.expectedOvertime);
       _setAside.text = _moneyText(s.setAside);
+      _newIncome.text = _moneyText((s.change?.incomePence ?? 0) / 100);
+      _firstPay.text = _moneyText((s.change?.firstPence ?? 0) / 100);
       _loaded = true;
     });
   }
@@ -82,6 +89,83 @@ class _PaydaySettingsBodyState extends State<PaydaySettingsBody> {
       helpText: "A recent payday",
     );
     if (picked != null) await _update(_s.copyWith(anchorDate: dateOnly(picked)));
+  }
+
+  Future<void> _pickChangeDate() async {
+    // From tomorrow, so the pay he's living on now is never rewritten.
+    final DateTime tomorrow = addDays(_now(), 1);
+    final PayChange? old = _s.change;
+    final DateTime? picked = await showDatePicker(
+      context: context,
+      initialDate:
+          old == null || old.from.isBefore(tomorrow) ? tomorrow : old.from,
+      firstDate: tomorrow,
+      lastDate: DateTime(tomorrow.year + 2, 12, 31),
+      helpText: "New pay from",
+    );
+    if (picked == null) return;
+    await _update(_s.withChange(old?.copyWith(from: dateOnly(picked)) ??
+        PayChange(
+            from: dateOnly(picked), rule: _s.rule, dayOfMonth: _s.dayOfMonth)));
+  }
+
+  Future<void> _removeChange() async {
+    _newIncome.clear();
+    _firstPay.clear();
+    await _update(_s.withChange(null));
+  }
+
+  List<Widget> _changeFields(PayChange c) {
+    void set(PayChange next) => _update(_s.withChange(next));
+    return [
+      ListTile(
+        title: const Text("New payday"),
+        trailing: DropdownButton<PaydayRule>(
+          key: const ValueKey("changeRule"),
+          value: c.rule,
+          items: const [
+            DropdownMenuItem(
+                value: PaydayRule.fixedDay, child: Text("Same date")),
+            DropdownMenuItem(
+                value: PaydayRule.lastWorkingDay,
+                child: Text("Last working day")),
+            DropdownMenuItem(
+                value: PaydayRule.fourWeekly, child: Text("Every 4 weeks")),
+          ],
+          onChanged: (r) => set(c.copyWith(rule: r)),
+        ),
+        subtitle: c.rule == PaydayRule.fourWeekly
+            ? const Text("Counted from the date above")
+            : null,
+      ),
+      if (c.rule == PaydayRule.fixedDay)
+        ListTile(
+          title: const Text("Day of the month"),
+          trailing: DropdownButton<int>(
+            key: const ValueKey("changeDay"),
+            value: c.dayOfMonth,
+            items: [
+              for (int d = 1; d <= 31; d++)
+                DropdownMenuItem(value: d, child: Text(_ordinal(d))),
+            ],
+            onChanged: (d) => set(c.copyWith(dayOfMonth: d)),
+          ),
+        ),
+      _moneyField(
+        key: const ValueKey("changeIncome"),
+        controller: _newIncome,
+        label: "New take-home pay",
+        helper: "Leave empty if only the payday changes",
+        onChanged: (v) => set(c.copyWith(incomePence: (v * 100).round())),
+      ),
+      _moneyField(
+        key: const ValueKey("changeFirstPay"),
+        controller: _firstPay,
+        label: "First payslip (optional)",
+        helper: "If the first one is a part month or includes back pay",
+        onChanged: (v) => set(c.copyWith(firstPence: (v * 100).round())),
+      ),
+    ];
   }
 
   Widget _section(String title) {
@@ -227,6 +311,25 @@ class _PaydaySettingsBodyState extends State<PaydaySettingsBody> {
           helper: "Extra reserve each period. Leave out bills, caps and savings already included in your payday plan.",
           onChanged: (v) => _update(_s.copyWith(setAside: v)),
         ),
+        _section("Is your pay changing?"),
+        ListTile(
+          key: const ValueKey("changeFrom"),
+          title: Text(_s.change == null
+              ? "Add a pay change"
+              : "New pay from ${formatShortDateWithYear(_s.change!.from)}"),
+          subtitle: const Text(
+              "Paydays before that date keep your current pay and payday"),
+          trailing: _s.change == null
+              ? const Icon(Icons.calendar_month_rounded)
+              : IconButton(
+                  key: const ValueKey("changeRemove"),
+                  tooltip: "Remove pay change",
+                  icon: const Icon(Icons.close),
+                  onPressed: _removeChange,
+                ),
+          onTap: _pickChangeDate,
+        ),
+        if (_s.change != null) ..._changeFields(_s.change!),
         _section("Preview"),
         Padding(
           padding: const EdgeInsets.fromLTRB(18, 4, 18, 18),
@@ -264,8 +367,15 @@ class _Preview extends StatelessWidget {
     final DateRange period = currentPayPeriod(settings, now);
     final List<DateTime> next = upcomingPaydays(settings, now, 3);
     final int daysLeft = daysLeftIncludingToday(period, now);
-    final double budget =
-        settings.expectedIncomeForPeriod - settings.setAside;
+    double spendable(DateTime day) {
+      final double pay = settings.payFor(day).expectedIncomeForPeriod;
+      return pay < settings.setAside ? 0 : pay - settings.setAside;
+    }
+
+    final DateTime? changed = settings.firstNewPayday;
+    // The payday after the first new one, when the new pay is regular.
+    final DateTime? regular =
+        changed == null ? null : nextPayday(settings, changed);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       key: const ValueKey("paydayPreview"),
@@ -282,8 +392,20 @@ class _Preview extends StatelessWidget {
             style: text.bodyMedium),
         const SizedBox(height: 6),
         const Text("Before planned savings and outstanding bills"),
-        Text("Spendable each period: ${formatGbp(budget < 0 ? 0 : budget)}",
+        Text("Spendable each period: ${formatGbp(spendable(now))}",
             style: text.bodyMedium?.copyWith(fontWeight: FontWeight.bold)),
+        if (changed != null && changed.isAfter(now))
+          Text(
+              "From ${formatShortDate(changed)}: "
+              "${formatGbp(spendable(changed))}",
+              style: text.bodyMedium?.copyWith(fontWeight: FontWeight.bold)),
+        if (regular != null &&
+            regular.isAfter(now) &&
+            spendable(regular) != spendable(changed!))
+          Text(
+              "From ${formatShortDate(regular)}: "
+              "${formatGbp(spendable(regular))}",
+              style: text.bodyMedium?.copyWith(fontWeight: FontWeight.bold)),
       ],
     );
   }

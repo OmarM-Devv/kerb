@@ -113,13 +113,41 @@ class CycleReport {
   late final List<Merchant> leaks;
 }
 
+/// A payment Kerb expects every month, worked out from past ones.
+class _Monthly {
+  _Monthly(this.pence, this.day);
+
+  /// Weekends move a charge by a day or two, so use its most common day.
+  factory _Monthly.from(List<Entry> run) {
+    final days = <int, int>{};
+    for (final e in run) {
+      days.update(e.when.day, (n) => n + 1, ifAbsent: () => 1);
+    }
+    final day = days.keys.reduce((a, b) => days[b]! > days[a]! ? b : a);
+    return _Monthly(run.first.spent, day);
+  }
+  final int pence, day;
+
+  /// Usually once, but a long cycle (early December pay) can hold two.
+  int inCycle(DateRange cycle) =>
+      pence *
+      math.max(
+          1,
+          occurrences(Bill(id: '', name: '', pence: pence, day: day), cycle)
+              .length);
+}
+
+int _due(List<_Monthly> charges, DateRange cycle) =>
+    charges.fold(0, (n, c) => n + c.inCycle(cycle));
+
 /// Estimate once from live history, then apply to each upcoming cycle.
-/// Use one monthly charge per active subscription. The "still need this"
-/// answer isn't evidence that a payment stopped.
+/// Payments that belong to a bill he listed are left out: the listed bill
+/// counts instead. The "still need this" answer isn't evidence that a payment
+/// stopped, but [monthlyGap] days without one is.
 class Forecast {
   Forecast(this.settings, this.caps, this.weekly, List<Entry> data,
       FoodRules rules, DateTime now, Map<String, dynamic> choices,
-      {DateRange? payPeriod, this.listedUnpaid = 0})
+      {DateRange? payPeriod, this.listed})
       : period = payPeriod ?? currentPayPeriod(settings, now) {
     // The scheduled payday this cycle belongs to; period.start is earlier
     // when pay landed early.
@@ -130,22 +158,53 @@ class Forecast {
     final rows = data.where((e) => !e.when.isAfter(now)).toList();
     report = CycleReport(previous, rows, rules, weekly, choices);
     final since = DateTime(now.year, now.month - 11);
-    final history =
-        rows.where((e) => !e.when.isBefore(since) && !rules.matches(e));
+    // Counted under his listed bills, or no longer paid.
+    final elsewhere = <Entry>{};
+    final his = ListedPayments(listed?.bills ?? const []);
+    for (final e in rows) {
+      if (his.contains(e.key, e.spent, e.when)) elsewhere.add(e);
+    }
+    bool stopped(Iterable<Entry> visits) =>
+        visits.every((e) => daysBetween(e.when, now) > monthlyGap);
+    final history = rows
+        .where((e) =>
+            !e.when.isBefore(since) &&
+            !rules.matches(e) &&
+            !elsewhere.contains(e))
+        .toList();
     final recurring = <Entry>{};
     for (final m in rank(history)) {
       final run = m.subscription;
-      if (run.isEmpty || daysBetween(run.first.when, now) > 45) continue;
-      subscriptions += run.first.spent;
-      recurring.addAll(run);
+      if (run.isEmpty) continue;
+      if (daysBetween(run.first.when, now) <= monthlyGap) {
+        _subscriptions.add(_Monthly.from(run));
+        recurring.addAll(run);
+      } else if (stopped(m.visits)) {
+        elsewhere.addAll(run);
+      }
     }
-    final billsOnly = history.where((e) => e.bill && !recurring.contains(e));
-    final paid = spend(billsOnly.where((e) => period.contains(e.when)));
-    bills = math.max(
-        paid, spend(billsOnly.where((e) => previous.contains(e.when))));
+    final billsOnly = history
+        .where((e) =>
+            e.bill && !recurring.contains(e) && !elsewhere.contains(e))
+        .toList();
+    // A month back, when early pay cut the last cycle short.
+    final lastMonth = paidEarly
+        ? DateRange(
+            DateTime(
+                period.start.year, period.start.month - 1, period.start.day),
+            period.start)
+        : previous;
+    for (final e in billsOnly.where((e) => lastMonth.contains(e.when))) {
+      if (!stopped(billsOnly.where((o) => o.key == e.key))) {
+        _bills.add(_Monthly(e.spent, e.when.day));
+      }
+    }
+    _paidBills = spend(billsOnly.where((e) => period.contains(e.when)));
     final paidSubscriptions =
         spend(recurring.where((e) => period.contains(e.when)));
-    unpaid = bills - paid + math.max(0, subscriptions - paidSubscriptions);
+    unpaid = _billsIn(period) -
+        _paidBills +
+        math.max(0, _due(_subscriptions, period) - paidSubscriptions);
 
     // Everyday spending: average per day over up to [everydayHistory]
     // complete cycles that lie wholly inside the imported history, so a
@@ -162,41 +221,67 @@ class Forecast {
           cycle.contains(e.when) &&
           !e.bill &&
           !recurring.contains(e) &&
+          !elsewhere.contains(e) &&
           !rules.matches(e)));
       everydayCycles++;
       cycle = currentPayPeriod(settings, addDays(cycle.start, -1));
     }
-    everydayPerDay = days == 0 ? 0 : spent / days;
+    _everydaySpent = spent;
+    _everydayDays = days;
   }
 
   /// Pay cycles averaged for everyday spending.
   static const int everydayHistory = 3;
+
+  /// The longest gap between two monthly charges, as [Merchant.subscription]
+  /// allows. After it, a payment has stopped.
+  static const int monthlyGap = 35;
   int everydayCycles = 0;
-  late final double everydayPerDay;
+  late final int _everydaySpent, _everydayDays;
+
+  /// Everyday spending at the average daily rate, rounded up to the penny.
+  int _everydayIn(DateRange cycle) => _everydayDays == 0
+      ? 0
+      : (_everydaySpent * cycle.lengthInDays + _everydayDays - 1) ~/
+          _everydayDays;
   final PaydaySettings settings;
   final List<CategoryCap> caps;
   final int weekly;
   final DateRange period;
   late final CycleReport report;
   late final bool paidEarly;
-  int subscriptions = 0;
-  late final int bills, unpaid;
+  final _subscriptions = <_Monthly>[], _bills = <_Monthly>[];
+  late final int _paidBills;
 
-  /// Commitments he listed himself that are still to be paid this cycle.
-  final int listedUnpaid;
-  int get billsHeld => billsToHold(detected: unpaid, listed: listedUnpaid);
+  /// Still to pay this cycle, of the payments Kerb spotted itself.
+  late final int unpaid;
+
+  /// The bills he listed, for this cycle.
+  final BillPlan? listed;
+  int get billsHeld => unpaid + (listed?.unpaidPence ?? 0);
+  int _billsIn(DateRange cycle) => math.max(_paidBills, _due(_bills, cycle));
+  int _listedIn(DateRange cycle) {
+    final plan = listed;
+    if (plan == null) return 0;
+    if (cycle == period) return plan.cyclePence;
+    return plan.bills
+        .fold(0, (n, b) => n + b.pence * occurrences(b, cycle).length);
+  }
+
   late final PayPlan current = forPeriod(period);
   int get extraHeld => current.savings + billsHeld;
 
   PayPlan forPeriod(DateRange cycle) => PayPlan(
       period: cycle,
-      income: _pence(settings.expectedIncomeForPeriod),
-      bills: bills,
-      subscriptions: subscriptions,
+      income: _pence(settings
+          .payFor(addDays(cycle.end, -1))
+          .expectedIncomeForPeriod),
+      bills: _billsIn(cycle) + _listedIn(cycle),
+      subscriptions: _due(_subscriptions, cycle),
       reserve: _pence(settings.setAside),
       caps: capAllowance(caps, cycle),
       weekly: weekly,
-      everyday: (everydayPerDay * cycle.lengthInDays).ceil(),
+      everyday: _everydayIn(cycle),
       everydayCycles: everydayCycles);
   List<PayPlan> upcoming(int count) => [
         for (final start

@@ -9,10 +9,12 @@
 //                          - spent so far this period)
 //                         / days left including today
 //
-// Spending is expenses only (negative amounts that are not transfers).
+// Spending is expenses (negative amounts that are not transfers) less refunds
+// from the same payee. All sums are in whole pence.
 
 import 'dart:math' as math;
 
+import 'package:budget/kerb/dedupe/dedupe.dart';
 import 'package:budget/kerb/payday/dates.dart';
 import 'package:budget/kerb/payday/kerb_data.dart';
 import 'package:budget/kerb/payday/last_balance.dart';
@@ -28,6 +30,66 @@ enum PaydayRule {
   fourWeekly,
 }
 
+/// New pay from a date: a new job, a raise or a new payday.
+class PayChange {
+  const PayChange({
+    required this.from,
+    this.rule = PaydayRule.fixedDay,
+    this.dayOfMonth = 28,
+    this.incomePence = 0,
+    this.firstPence = 0,
+  });
+
+  /// Paydays before this date follow the old rule; from it, the new one. A
+  /// 4-weekly rule counts from this date.
+  final DateTime from;
+  final PaydayRule rule;
+
+  /// 1 to 31, for [PaydayRule.fixedDay].
+  final int dayOfMonth;
+
+  /// Expected take-home pay each period. 0 means it stays the same.
+  final int incomePence;
+
+  /// The first payslip, when it differs (a part month). 0 means it doesn't.
+  final int firstPence;
+
+  PayChange copyWith(
+          {DateTime? from,
+          PaydayRule? rule,
+          int? dayOfMonth,
+          int? incomePence,
+          int? firstPence}) =>
+      PayChange(
+          from: from ?? this.from,
+          rule: rule ?? this.rule,
+          dayOfMonth: dayOfMonth ?? this.dayOfMonth,
+          incomePence: incomePence ?? this.incomePence,
+          firstPence: firstPence ?? this.firstPence);
+
+  Map<String, dynamic> toJson() => {
+        "from": isoDate(from),
+        "rule": rule.name,
+        "dayOfMonth": dayOfMonth,
+        "incomePence": incomePence,
+        "firstPence": firstPence,
+      };
+
+  static PayChange? fromJson(dynamic j) {
+    if (j is! Map) return null;
+    final DateTime? from = j["from"] is String ? parseIsoDate(j["from"]) : null;
+    if (from == null) return null;
+    int whole(dynamic v, int fallback) => v is int ? v : fallback;
+    return PayChange(
+        from: from,
+        rule: PaydayRule.values.firstWhere((r) => r.name == j["rule"],
+            orElse: () => PaydayRule.fixedDay),
+        dayOfMonth: whole(j["dayOfMonth"], 28).clamp(1, 31),
+        incomePence: whole(j["incomePence"], 0),
+        firstPence: whole(j["firstPence"], 0));
+  }
+}
+
 class PaydaySettings {
   const PaydaySettings({
     this.rule = PaydayRule.fixedDay,
@@ -40,6 +102,7 @@ class PaydaySettings {
     this.countOvertime = false,
     this.setAside = 0,
     this.useActualIncomeIfHigher = false,
+    this.change,
   });
 
   final PaydayRule rule;
@@ -72,6 +135,62 @@ class PaydaySettings {
 
   /// When income actually received this period beats the expectation, use it.
   final bool useActualIncomeIfHigher;
+
+  /// The next change to his pay, if he knows of one.
+  final PayChange? change;
+
+  /// These settings with [next] as the planned change (null removes it).
+  PaydaySettings withChange(PayChange? next) => PaydaySettings(
+        rule: rule,
+        dayOfMonth: dayOfMonth,
+        weekendToPreviousFriday: weekendToPreviousFriday,
+        skipBankHolidays: skipBankHolidays,
+        anchorDate: anchorDate,
+        expectedIncome: expectedIncome,
+        expectedOvertime: expectedOvertime,
+        countOvertime: countOvertime,
+        setAside: setAside,
+        useActualIncomeIfHigher: useActualIncomeIfHigher,
+        change: next,
+      );
+
+  /// The settings once [change] applies. Overtime isn't carried over to new
+  /// pay: he may not have any there.
+  PaydaySettings get _changed {
+    final PayChange c = change!;
+    final bool samePay = c.incomePence <= 0;
+    return withChange(null).copyWith(
+        rule: c.rule,
+        dayOfMonth: c.dayOfMonth,
+        anchorDate: c.rule == PaydayRule.fourWeekly ? c.from : null,
+        expectedIncome: samePay ? null : c.incomePence / 100,
+        expectedOvertime: samePay ? null : 0,
+        countOvertime: samePay ? null : false);
+  }
+
+  /// The pay that covers [day]: these settings, or the changed ones with the
+  /// one-off first payslip when that is what pays for [day]. No [change] is
+  /// left in the result.
+  PaydaySettings payFor(DateTime day) {
+    if (change == null) return this;
+    return _paysAround(this, dateOnly(day))
+        .lastWhere((p) => daysBetween(p.date, day) >= 0)
+        .pay;
+  }
+
+  /// Once the new pay is the regular pay, it replaces the old settings.
+  PaydaySettings settled(DateTime now) {
+    final PayChange? c = change;
+    if (c == null || !isValid) return this;
+    final DateTime start = lastPayday(this, now), first = firstNewPayday!;
+    return start.isAfter(first) || (start == first && c.firstPence <= 0)
+        ? _changed
+        : this;
+  }
+
+  /// The first payday under the new pay.
+  DateTime? get firstNewPayday =>
+      change == null ? null : _firstPaydayOf(_changed, change!.from);
 
   bool get isValid =>
       rule != PaydayRule.fourWeekly || anchorDate != null;
@@ -107,6 +226,7 @@ class PaydaySettings {
         setAside: setAside ?? this.setAside,
         useActualIncomeIfHigher:
             useActualIncomeIfHigher ?? this.useActualIncomeIfHigher,
+        change: change,
       );
 
   Map<String, dynamic> toJson() => {
@@ -120,6 +240,7 @@ class PaydaySettings {
         "countOvertime": countOvertime,
         "setAside": setAside,
         "useActualIncomeIfHigher": useActualIncomeIfHigher,
+        if (change != null) "change": change!.toJson(),
       };
 
   static PaydaySettings fromJson(Map<String, dynamic> json) {
@@ -141,6 +262,7 @@ class PaydaySettings {
       setAside: num0(json["setAside"]),
       useActualIncomeIfHigher:
           json["useActualIncomeIfHigher"] as bool? ?? d.useActualIncomeIfHigher,
+      change: PayChange.fromJson(json["change"]),
     );
   }
 }
@@ -155,6 +277,16 @@ DateTime previousWorkingDay(DateTime d, {bool skipBankHolidays = true}) {
     p = addDays(p, -1);
   }
   return p;
+}
+
+/// [d], or the next working day when it's a weekend or bank holiday. Direct
+/// debits and standing orders due on such a day leave the account then.
+DateTime workingDayOnOrAfter(DateTime d) {
+  DateTime n = dateOnly(d);
+  while (_isNonWorkingDay(n, true)) {
+    n = addDays(n, 1);
+  }
+  return n;
 }
 
 /// Applies the weekend / bank holiday rules to a nominal payday.
@@ -192,36 +324,89 @@ DateTime paydayForMonth(PaydaySettings s, int year, int month) {
   }
 }
 
-/// Paydays near [today], sorted, with enough margin either side that the
-/// previous and next payday are always included.
-List<DateTime> _paydaysAround(PaydaySettings s, DateTime today) {
-  final List<DateTime> out = [];
+/// A payday: when it was meant to be, and when weekends and bank holidays
+/// move it to.
+typedef _Payday = ({DateTime nominal, DateTime date});
+
+/// Paydays under one rule near [today], in order, with enough margin either
+/// side that the previous and next payday are always included.
+List<_Payday> _ruleAround(PaydaySettings s, DateTime today) {
   if (s.rule == PaydayRule.fourWeekly) {
     final DateTime anchor = dateOnly(s.anchorDate!);
     final int k = (daysBetween(anchor, today) / 28).floor();
-    for (int j = k - 2; j <= k + 2; j++) {
-      out.add(_adjust(addDays(anchor, 28 * j), s));
-    }
-  } else {
-    for (int offset = -2; offset <= 2; offset++) {
-      out.add(paydayForMonth(s, today.year, today.month + offset));
-    }
+    return [
+      for (int j = k - 3; j <= k + 3; j++)
+        (
+          nominal: addDays(anchor, 28 * j),
+          date: _adjust(addDays(anchor, 28 * j), s)
+        )
+    ];
   }
-  out.sort();
-  return out;
+  _Payday inMonth(DateTime m) {
+    final int days = daysInMonth(m.year, m.month);
+    final int day = s.rule == PaydayRule.lastWorkingDay
+        ? days
+        : math.min(s.dayOfMonth, days);
+    return (
+      nominal: DateTime(m.year, m.month, day),
+      date: paydayForMonth(s, m.year, m.month)
+    );
+  }
+
+  return [
+    for (int offset = -3; offset <= 3; offset++)
+      inMonth(DateTime(today.year, today.month + offset))
+  ];
+}
+
+/// The first payday of the new rule [s] that is due on or after [from].
+DateTime _firstPaydayOf(PaydaySettings s, DateTime from) =>
+    _ruleAround(s, from).firstWhere((p) => !p.nominal.isBefore(from)).date;
+
+/// Paydays near [today] and the pay that lands on each, in order. With a
+/// planned change, the old rule gives the ones paid before it and the new
+/// rule the ones due from it on.
+List<({DateTime date, PaydaySettings pay})> _paysAround(
+    PaydaySettings s, DateTime today) {
+  final PayChange? c = s.change;
+  if (c == null) {
+    return [
+      for (final _Payday p in _ruleAround(s, today)) (date: p.date, pay: s)
+    ];
+  }
+  final PaydaySettings next = s._changed;
+  final DateTime first = s.firstNewPayday!;
+  final PaydaySettings firstPay = c.firstPence <= 0
+      ? next
+      : next.copyWith(
+          expectedIncome: c.firstPence / 100,
+          expectedOvertime: 0,
+          countOvertime: false);
+  final PaydaySettings now = s.withChange(null);
+  return [
+    for (final _Payday p in _ruleAround(now, today))
+      if (p.date.isBefore(c.from) && p.date.isBefore(first))
+        (date: p.date, pay: now),
+    for (final _Payday p in _ruleAround(next, today))
+      if (!p.date.isBefore(first))
+        (date: p.date, pay: p.date == first ? firstPay : next),
+  ];
 }
 
 /// The latest payday on or before [now]'s date.
 DateTime lastPayday(PaydaySettings s, DateTime now) {
   final DateTime today = dateOnly(now);
-  return _paydaysAround(s, today)
-      .lastWhere((p) => daysBetween(p, today) >= 0);
+  return _paysAround(s, today)
+      .lastWhere((p) => daysBetween(p.date, today) >= 0)
+      .date;
 }
 
 /// The first payday strictly after [now]'s date.
 DateTime nextPayday(PaydaySettings s, DateTime now) {
   final DateTime today = dateOnly(now);
-  return _paydaysAround(s, today).firstWhere((p) => daysBetween(today, p) > 0);
+  return _paysAround(s, today)
+      .firstWhere((p) => daysBetween(today, p.date) > 0)
+      .date;
 }
 
 /// [last payday, next payday).
@@ -258,7 +443,10 @@ class SafeToSpend {
     this.balance,
   });
 
-  /// Money in the Monzo account now (after money kept aside), when known.
+  /// Money in the Monzo account now, less money kept aside and unpaid bills,
+  /// when known. Planned savings are not taken off: the budget already leaves
+  /// them out, and taking them off here again after he has moved them to a
+  /// pot would count them twice.
   final double? balance;
 
   final DateRange period;
@@ -270,39 +458,40 @@ class SafeToSpend {
   /// Base pay (+ overtime when counted).
   final double expectedIncome;
 
-  /// Income transactions received so far this period.
+  /// Income received so far this period, not counting refunds.
   final double actualIncome;
 
   /// The income the budget uses.
   final double income;
   final double setAside;
 
-  /// Spending so far this period (positive pounds).
+  /// Spending so far this period less refunds (positive pounds).
   final double spent;
 
-  /// Spending today (positive pounds), included in [spent].
+  /// Spending today, included in [spent]. Negative when refunds that came
+  /// in today are more than today's spending.
   final double spentToday;
 
   DateTime get nextPayday => period.end;
 
   /// What can be spent this period in total.
-  double get budget => income - setAside;
+  double get budget => (_pence(income) - _pence(setAside)) / 100;
 
-  double get remaining => budget - spent;
+  double get remaining => _remaining / 100;
+  int get _remaining => _pence(budget) - _pence(spent);
 
-  bool get isOverspent => _pence(remaining) < 0;
+  bool get isOverspent => _remaining < 0;
 
   /// Over the period budget by this much (0 when not overspent).
   double get overBy => isOverspent ? -remaining : 0;
 
   /// The budget alone, ignoring the balance.
-  double get budgetPerDay => isOverspent ? 0 : _roundDown(remaining / daysLeft);
+  double get budgetPerDay => _perDay(_remaining);
 
   /// What the account balance alone allows per day, when known.
   double? get balancePerDay {
     final double? b = balance;
-    if (b == null) return null;
-    return b <= 0 ? 0 : _roundDown(b / daysLeft);
+    return b == null ? null : _perDay(_pence(b));
   }
 
   /// True when there's less money in the account than the budget assumes
@@ -319,17 +508,20 @@ class SafeToSpend {
 
   /// The daily allowance as it stood at the start of today.
   double get dailyAllowanceAtStartOfToday {
-    double remainingAtStart = budget - (spent - spentToday);
-    final double? b = balance;
     // Today's spending already left the account: add it back.
-    if (b != null && b + spentToday < remainingAtStart) {
-      remainingAtStart = b + spentToday;
-    }
-    return remainingAtStart <= 0 ? 0 : _roundDown(remainingAtStart / daysLeft);
+    final int today = _pence(spentToday);
+    int atStart = _remaining + today;
+    final double? b = balance;
+    if (b != null) atStart = math.min(atStart, _pence(b) + today);
+    return _perDay(atStart);
   }
 
+  /// Rounds down to the penny, so "safe" never overstates.
+  double _perDay(int pence) => pence <= 0 ? 0 : pence ~/ daysLeft / 100;
+
   /// Today's allowance minus what was spent today (negative when over today).
-  double get leftForToday => dailyAllowanceAtStartOfToday - spentToday;
+  double get leftForToday =>
+      (_pence(dailyAllowanceAtStartOfToday) - _pence(spentToday)) / 100;
 }
 
 int _pence(double v) => (v * 100).round();
@@ -341,10 +533,11 @@ const int earlyPayWindowDays = 10;
 /// The date pay for [payday] actually landed, if it came early: the first
 /// income of at least half the expected base pay, in an income category (not
 /// a gift in Transfers), in the [earlyPayWindowDays] before [payday], and not
-/// after [today].
-DateTime? _earlyPayFor(DateTime payday, PaydaySettings s,
+/// after [today]. Pay on or before the payday before it was for that one.
+DateTime? _earlyPayFor(DateTime payday, PaydaySettings settings,
     Iterable<KerbTxn> txns, DateTime today) {
-  final double threshold = s.expectedIncome / 2;
+  final double threshold = settings.payFor(payday).expectedIncome / 2;
+  final DateTime previous = lastPayday(settings, addDays(payday, -1));
   if (threshold <= 0) return null;
   DateTime? first;
   for (final KerbTxn t in txns) {
@@ -354,7 +547,7 @@ DateTime? _earlyPayFor(DateTime payday, PaydaySettings s,
     final DateTime d = dateOnly(t.date.isUtc ? t.date.toLocal() : t.date);
     final int before = daysBetween(d, payday);
     if (before <= 0 || before > earlyPayWindowDays) continue;
-    if (d.isAfter(today)) continue;
+    if (d.isAfter(today) || !d.isAfter(previous)) continue;
     if (first == null || d.isBefore(first)) first = d;
   }
   return first;
@@ -384,35 +577,56 @@ DateRange budgetFetchRange(PaydaySettings s, DateTime now) {
       nextPayday(s, scheduled.end));
 }
 
-/// Rounds down to the penny, so "safe" never overstates.
-double _roundDown(double v) => (v * 100 + 1e-6).floorToDouble() / 100;
+String _payee(KerbTxn t) {
+  final String name = normaliseMerchant(t.name);
+  return name.isEmpty ? "#${t.categoryPk}" : name;
+}
 
 /// Pure safe-to-spend calculation from [txns] (any range covering the period;
-/// transactions outside the period are ignored).
+/// transactions outside the period are ignored). [heldPence] is bills still to
+/// pay plus planned savings; [LastBalance.plannedSavings] says how much of it
+/// is savings.
 SafeToSpend computeSafeToSpend(
-    PaydaySettings s, Iterable<KerbTxn> txns, DateTime now,
+    PaydaySettings settings, Iterable<KerbTxn> txns, DateTime now,
     {int heldPence = 0, LastBalance? balance}) {
   final DateTime today = dateOnly(now);
-  final DateRange period = budgetPayPeriod(s, txns, today);
-  double spent = 0;
-  double spentToday = 0;
-  double actualIncome = 0;
+  final DateRange period = budgetPayPeriod(settings, txns, today);
+  // Early pay starts the period before its payday, so ask about the end.
+  final PaydaySettings s = settings.payFor(addDays(period.end, -1));
+  // Money back counts as a refund only up to what was spent at that payee, so
+  // a gift or an unrecognised salary never looks like less spending.
+  final Map<String, int> refundable = {};
   for (final KerbTxn t in txns) {
-    if (t.isTransfer) continue;
-    if (!period.contains(t.date)) continue;
-    if (t.amount < 0) {
-      spent += -t.amount;
-      if (isSameDay(t.date.isUtc ? t.date.toLocal() : t.date, today)) {
-        spentToday += -t.amount;
-      }
-    } else {
-      actualIncome += t.amount;
+    if (t.isTransfer || t.pence >= 0) continue;
+    refundable.update(_payee(t), (n) => n - t.pence, ifAbsent: () => -t.pence);
+  }
+  int net = 0, netToday = 0, received = 0;
+  for (final KerbTxn t in txns) {
+    if (t.isTransfer || !period.contains(t.date)) continue;
+    int spend = -t.pence;
+    if (t.pence > 0) {
+      final int refund = t.incomeCategory == false
+          ? math.min(t.pence, refundable[_payee(t)] ?? 0)
+          : 0;
+      if (refund > 0) refundable.update(_payee(t), (n) => n - refund);
+      received += t.pence - refund;
+      spend = -refund;
+    }
+    net += spend;
+    if (isSameDay(t.date.isUtc ? t.date.toLocal() : t.date, today)) {
+      netToday += spend;
     }
   }
+  final int spent = math.max(0, net);
+  final int spentToday = spent - math.max(0, net - netToday);
+  final double actualIncome = received / 100;
+  final int aside = _pence(s.setAside) + heldPence;
   final double expected = s.expectedIncomeForPeriod;
   final double income = s.useActualIncomeIfHigher && actualIncome > expected
       ? actualIncome
       : expected;
+  final int savings =
+      math.max(0, math.min(balance?.plannedSavings ?? 0, heldPence));
   return SafeToSpend(
     period: period,
     today: today,
@@ -420,11 +634,11 @@ SafeToSpend computeSafeToSpend(
     expectedIncome: expected,
     actualIncome: actualIncome,
     income: income,
-    setAside: s.setAside+heldPence/100,
-    spent: spent,
-    spentToday: spentToday,
+    setAside: aside / 100,
+    spent: spent / 100,
+    spentToday: spentToday / 100,
     balance: balance == null
         ? null
-        : balance.availableNow(txns) - s.setAside - heldPence / 100,
+        : (balance.availablePence(txns) - aside + savings) / 100,
   );
 }

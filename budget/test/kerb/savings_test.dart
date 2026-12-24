@@ -2,8 +2,8 @@ import 'package:budget/kerb/caps/caps_math.dart';
 import 'package:budget/kerb/food/food.dart';
 import 'package:budget/kerb/home/home_summary_math.dart';
 import 'package:budget/kerb/kerb_store.dart';
-import 'package:budget/kerb/payday/dates.dart';
 import 'package:budget/kerb/payday/kerb_data.dart';
+import 'package:budget/kerb/payday/last_balance.dart';
 import 'package:budget/kerb/payday/money.dart';
 import 'package:budget/kerb/payday/payday_math.dart';
 import 'package:budget/kerb/payday/payday_store.dart';
@@ -85,7 +85,7 @@ void main() {
       for (int m = 5; m < 8; m++)
         Entry(DateTime(2024, m, 5), 'Fake Old', 'Subscriptions', -500)
     ]);
-    expect(f.subscriptions, 0);
+    expect(f.current.subscriptions, 0);
     expect(f.current.savings, 0);
     expect(paydayMessage(f.current, formatGbpCompact), isNot(contains('Move')));
   });
@@ -175,11 +175,10 @@ void main() {
     final f = forecast(rows);
     final store = InMemoryKerbStore();
     await PaydayStore(store).save(pay);
-    await store.setJson(reserveKey, {
-      'start': f.period.key,
-      'end': isoDate(f.period.end),
-      'held': f.extraHeld
-    });
+    await store.setJson(
+        reserveKey,
+        reserveJson(f.period,
+            held: f.extraHeld, savings: f.current.savings));
     final home = computeHomeSummary(
         payday: pay,
         caps: caps,
@@ -193,6 +192,51 @@ void main() {
     expect(shortcut!.safeToSpendToday, 18.21);
     expect(await readReserve(store, f.upcoming(1).single.period), 0);
   });
+  // Regression: the balance had to cover planned savings even after they had
+  // been moved to a pot, so doing as advised took £20 a day to £0.
+  test('moving the savings to a pot does not change safe to spend', () async {
+    const s = PaydaySettings(expectedIncome: 2000);
+    final payday = DateTime(2027, 1, 28, 12); // 29 days to 26 Feb.
+    final period = currentPayPeriod(s, payday);
+    final store = InMemoryKerbStore();
+    await PaydayStore(store).save(s);
+    Future<double> perDay(int balance, {int bills = 0}) async {
+      final held = 142000 + bills;
+      await store.setJson(
+          reserveKey, reserveJson(period, held: held, savings: 142000));
+      await LastBalance.save(store, balance, payday);
+      final shortcut = await loadSafeToSpend(
+          store: store, txns: InMemoryKerbData(), now: payday);
+      final home = computeHomeSummary(
+          payday: s,
+          caps: const [],
+          txns: const [],
+          categoryNames: const {},
+          now: payday,
+          heldPence: held,
+          balance: await LastBalance.load(store, payday));
+      expect(home.budget!.safeToSpendToday, shortcut!.safeToSpendToday);
+      return shortcut.safeToSpendToday;
+    }
+
+    expect(await perDay(200000), 20); // (2000 - 1420) / 29
+    expect(await perDay(58000), 20);
+    // Bills still come off the balance: (300 - 145) / 29.
+    expect(await perDay(30000, bills: 14500), 5.34);
+    expect(await readPlannedSavings(store, period.end), 0);
+  });
+
+  test('savings plans use the pay that starts each cycle', () {
+    final changing = pay.withChange(PayChange(
+        from: DateTime(2025, 3, 1),
+        dayOfMonth: 1,
+        incomePence: 200000,
+        firstPence: 90000));
+    final f = Forecast(changing, caps, 2500, rows, rules, now, {});
+    expect(f.current.toJson(), forecast(rows).current.toJson());
+    expect(f.upcoming(3).map((p) => p.income), [90000, 200000, 200000]);
+  });
+
   test('first setup on payday, no duplicates, date changes and old breakdowns',
       () {
     final f = forecast(rows);

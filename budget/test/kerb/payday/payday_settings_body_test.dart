@@ -95,4 +95,40 @@ void main() {
     expect(find.text("1200.00"), findsOneWidget);
     expect(find.textContaining("Next payday: Fri 19 Dec"), findsOneWidget);
   });
+
+  testWidgets('a pay change is saved, previewed and removed', (tester) async {
+    await PaydayStore(store).save(const PaydaySettings(expectedIncome: 1500));
+    await pump(tester);
+    await tapKey(tester, "changeFrom");
+    await tester.tap(find.text("OK")); // Tomorrow, Tue 2 Dec.
+    await tester.pumpAndSettle();
+    expect(find.text("New pay from Tue 2 Dec 2025"), findsOneWidget);
+    await tapKey(tester, "changeRule");
+    await tester.tap(find.text("Last working day").last);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey("changeDay")), findsNothing);
+    final Finder income = find.byKey(const ValueKey("changeIncome"));
+    await tester.ensureVisible(income);
+    await tester.enterText(income, "2000");
+    await tester.enterText(
+        find.byKey(const ValueKey("changeFirstPay")), "1200");
+    await tester.pumpAndSettle();
+
+    final PaydaySettings saved = (await PaydayStore(store).load())!;
+    expect(saved.expectedIncome, 1500);
+    expect(saved.change!.toJson(), {
+      "from": "2025-12-02",
+      "rule": "lastWorkingDay",
+      "dayOfMonth": 28,
+      "incomePence": 200000,
+      "firstPence": 120000,
+    });
+    expect(find.text("Spendable each period: £1,500.00"), findsOneWidget);
+    expect(find.text("From Wed 31 Dec: £1,200.00"), findsOneWidget);
+    expect(find.text("From Fri 30 Jan: £2,000.00"), findsOneWidget);
+
+    await tapKey(tester, "changeRemove");
+    expect((await PaydayStore(store).load())!.change, isNull);
+    expect(find.text("Add a pay change"), findsOneWidget);
+  });
 }

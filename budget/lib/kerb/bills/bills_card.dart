@@ -25,7 +25,7 @@ class BillsCard extends StatelessWidget {
     // Unpaid first: they are what matters. Then the latest paid ones.
     final List<BillDue> rows = p == null
         ? const []
-        : [...p.unpaid, ...p.dues.where((d) => d.paid).toList().reversed];
+        : [...p.unpaid, ...p.dues.where((d) => d.settled).toList().reversed];
     final Shortfall? short = shortfall;
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
@@ -88,11 +88,16 @@ class BillsCard extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(children: [
-        Icon(d.paid ? Icons.check_circle_rounded : Icons.schedule_rounded,
-            size: 18, color: d.paid ? scheme.primary : scheme.outline),
+        Icon(d.settled ? Icons.check_circle_rounded : Icons.schedule_rounded,
+            size: 18, color: d.settled ? scheme.primary : scheme.outline),
         const SizedBox(width: 8),
         Expanded(child: Text(d.bill.name, overflow: TextOverflow.ellipsis)),
-        Text(d.paid ? "Paid" : formatShortDate(d.due),
+        Text(
+            d.settled
+                ? "Paid"
+                : d.lateOn(plan!.today)
+                    ? "Late · ${formatShortDate(d.due)}"
+                    : formatShortDate(d.due),
             style: Theme.of(context).textTheme.bodySmall),
         const SizedBox(width: 12),
         Text(_money(d.bill.pence)),
