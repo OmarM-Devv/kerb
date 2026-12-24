@@ -34,6 +34,7 @@ String describeTestResult(ApplePayLogResult r) {
     case ApplePayLogStatus.noCategory:
       return "Add an expense category first, then try again.";
     case ApplePayLogStatus.invalid:
+    case ApplePayLogStatus.foreignCurrency:
     case ApplePayLogStatus.failed:
       return "The test payment couldn't be saved.";
   }

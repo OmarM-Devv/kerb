@@ -6,6 +6,7 @@
 // Pure Dart, unit-tested directly.
 
 import 'package:budget/kerb/payday/money.dart';
+import 'package:budget/kerb/shortcuts/apple_pay_card.dart';
 
 enum ApplePaySource { url, appIntent, test }
 
@@ -16,11 +17,13 @@ class ApplePayEvent {
     required this.card,
     required this.time,
     required this.source,
+    this.foreignAmount,
   });
 
   final String merchant;
 
   /// Signed pounds; Apple Pay payments are spending, so always negative.
+  /// 0 when [foreignAmount] is set: the cost in pounds isn't known.
   final double amount;
 
   /// Card or pass name from Wallet, e.g. "Monzo".
@@ -28,7 +31,10 @@ class ApplePayEvent {
   final DateTime time;
   final ApplePaySource source;
 
-  String get note => card.isEmpty ? "Apple Pay" : "Apple Pay · $card";
+  /// The amount as iOS sent it, when it isn't in pounds ("€12.50").
+  final String? foreignAmount;
+
+  String get note => applePayNote(card);
 }
 
 /// Either an event or the reason it couldn't be read.
@@ -48,6 +54,17 @@ double? parseApplePayAmount(String? raw) {
   return -magnitude;
 }
 
+/// True for a readable amount in another currency: "€12.50", "US$5", "12 EUR".
+/// parseMoneyMagnitude ignores the symbol, so check this first.
+bool isForeignAmount(String raw) {
+  final String rest = raw
+      .replaceAll(RegExp(r"gbp|pounds?|sterling|£", caseSensitive: false), "")
+      .replaceAll(RegExp(r"[\d.,\s'’()+\-−\u200e\u200f]"), "");
+  return RegExp(r"\d").hasMatch(raw) &&
+      RegExp(r"^(\p{L}{0,3}\p{Sc}\p{L}{0,3}|\p{L}{2,3})$", unicode: true)
+          .hasMatch(rest);
+}
+
 String _clean(String? s) =>
     (s ?? "").replaceAll(RegExp(r"\s+"), " ").trim();
 
@@ -59,15 +76,21 @@ ApplePayParseResult _build({
   required ApplePaySource source,
 }) {
   final String rawAmount = amount == null ? "" : amount.toString();
-  final double? value = parseApplePayAmount(rawAmount);
+  final bool foreign = isForeignAmount(rawAmount);
+  final double? value = foreign ? 0 : parseApplePayAmount(rawAmount);
   if (value == null) {
     return ApplePayParseResult.error(rawAmount.trim().isEmpty
         ? "No amount was sent"
         : "Couldn't read the amount \"${_clean(rawAmount)}\"");
   }
   return ApplePayParseResult.ok(ApplePayEvent(
-    merchant: _clean(merchant),
+    // Blank, not "Unknown merchant" (older Shortcuts action): blank matches
+    // whichever merchant Monzo reports.
+    merchant: _clean(merchant).toLowerCase() == "unknown merchant"
+        ? ""
+        : _clean(merchant),
     amount: value,
+    foreignAmount: foreign ? _clean(rawAmount) : null,
     card: _clean(card),
     time: time,
     source: source,

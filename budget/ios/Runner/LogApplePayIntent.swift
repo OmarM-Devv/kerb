@@ -9,8 +9,8 @@ import AppIntents
 /// strings: merchant, amount (raw text from Shortcuts, e.g. "£3.40"),
 /// card (omitted when not provided) and timestamp (ISO 8601, UTC).
 ///
-/// The Dart side drains it through the `dev.omarm.kerb/applepay` method
-/// channel (see AppDelegate.swift).
+/// The Dart side reads it through the `dev.omarm.kerb/applepay` method
+/// channel (see AppDelegate.swift), and removes each entry once it's saved.
 enum KerbApplePayQueue {
   static let defaultsKey = "kerb.pendingApplePay"
   private static let lock = NSLock()
@@ -67,7 +67,8 @@ enum KerbApplePayQueue {
           let merchant = entry["merchant"], let price = pence(entry["amount"] ?? "") else { return nil }
 
     func matches(_ key: String) -> Bool {
-      names.contains(key) || brands.contains(where: { " \(key) ".contains(" \($0) ") })
+      if key.isEmpty { return false }
+      return names.contains(key) || brands.contains(where: { " \(key) ".contains(" \($0) ") })
     }
     guard matches(normalise(merchant)) else { return nil }
 
@@ -101,14 +102,21 @@ enum KerbApplePayQueue {
     return "\(paid) That’s \(money(total)) of your \(money(cap)) food-out week. \(money(cap - total)) left."
   }
 
-  /// Returns every pending entry and clears the queue in one step.
-  static func drain() -> [[String: String]] {
+  /// Every pending entry, oldest first. Nothing is removed.
+  static func pending() -> [[String: String]] {
     lock.lock()
     defer { lock.unlock() }
-    let entries = readLocked()
-    UserDefaults.standard.removeObject(forKey: defaultsKey)
-    UserDefaults.standard.synchronize()
-    return entries
+    return readLocked()
+  }
+
+  /// Removes one entry Dart has finished with. Payments queued meanwhile stay.
+  static func remove(_ entry: [String: String]) {
+    lock.lock()
+    defer { lock.unlock() }
+    var entries = readLocked()
+    guard let index = entries.firstIndex(of: entry) else { return }
+    entries.remove(at: index)
+    writeLocked(entries)
   }
 
   private static func readLocked() -> [[String: String]] {
@@ -189,10 +197,11 @@ struct LogApplePayIntent: AppIntent {
     let trimmedMerchant = merchant.trimmingCharacters(in: .whitespacesAndNewlines)
     let trimmedAmount = amount.trimmingCharacters(in: .whitespacesAndNewlines)
     let trimmedCard = card?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    let merchantName = trimmedMerchant.isEmpty ? "Unknown merchant" : trimmedMerchant
 
+    // An empty merchant is sent as it is: Kerb then matches the payment to
+    // whichever merchant Monzo reports.
     var entry: [String: String] = [
-      "merchant": merchantName,
+      "merchant": trimmedMerchant,
       "amount": trimmedAmount,
       "timestamp": KerbApplePayQueue.isoTimestamp(),
     ]
@@ -203,8 +212,19 @@ struct LogApplePayIntent: AppIntent {
       return .result(dialog: "\(message)")
     }
 
+    let place = trimmedMerchant.isEmpty ? "" : " at \(trimmedMerchant)"
+    if Self.isForeign(trimmedAmount) {
+      return .result(dialog: "\(trimmedAmount)\(place) isn't in pounds, so Kerb hasn't logged it")
+    }
     let shownAmount = Self.displayAmount(trimmedAmount)
-    return .result(dialog: "Logged \(shownAmount) at \(merchantName) in Kerb")
+    return .result(dialog: "Logged \(shownAmount)\(place) in Kerb")
+  }
+
+  /// Any currency symbol other than £. Kerb leaves these to Monzo sync.
+  private static func isForeign(_ raw: String) -> Bool {
+    raw.unicodeScalars.contains {
+      $0 != "£" && $0.properties.generalCategory == .currencySymbol
+    }
   }
 
   /// Plain numbers ("3.4", "3.40") are shown as pounds; text that already has

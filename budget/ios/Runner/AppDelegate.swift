@@ -56,8 +56,13 @@ import app_links
           KerbApplePayQueue.setSnapshot(snapshot)
         }
         result(nil)
-      case "drainPending":
-        result(KerbApplePayQueue.drain())
+      case "pending":
+        result(KerbApplePayQueue.pending())
+      case "clearPending":
+        if let entry = call.arguments as? [String: String] {
+          KerbApplePayQueue.remove(entry)
+        }
+        result(nil)
       default:
         result(FlutterMethodNotImplemented)
       }

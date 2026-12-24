@@ -5,6 +5,9 @@ import 'package:budget/database/tables.dart';
 import 'package:budget/kerb/caps/cap_alerts_app.dart';
 import 'package:budget/kerb/dedupe/dedupe.dart';
 import 'package:budget/kerb/food/food_app.dart';
+import 'package:budget/kerb/kerb_backup.dart';
+import 'package:budget/kerb/kerb_store.dart';
+import 'package:budget/kerb/monzo/cashew_monzo_ledger.dart';
 import 'package:budget/kerb/savings/savings_app.dart';
 import 'package:budget/kerb/payday/db_sources.dart';
 import 'package:budget/kerb/payday/kerb_data.dart';
@@ -56,12 +59,17 @@ class DbApplePayBackend implements ApplePayBackend {
       const DbKerbSources().getExpenseCategories();
 
   @override
-  Future<String> walletPk() async {
+  Future<String> walletPk({String? otherCard}) async {
     final List<TransactionWallet> wallets = await database.getAllWallets();
-    for (final TransactionWallet w in wallets) {
-      if (w.name.trim().toLowerCase() == "monzo") return w.walletPk;
-    }
-    return appStateSettings["selectedWalletPk"]?.toString() ?? "0";
+    return walletForCard(
+            otherCard,
+            [
+              for (final TransactionWallet w in wallets)
+                if (otherCard == null || (w.currency ?? "gbp") == "gbp")
+                  (pk: w.walletPk, name: w.name)
+            ],
+            appStateSettings["selectedWalletPk"]?.toString() ?? "0") ??
+        await CashewMonzoLedger.createGbpWallet(otherCard!);
   }
 
   @override
@@ -142,10 +150,13 @@ Future<void> kerbHandleApplePayLink(Uri uri) async {
 }
 
 /// Logs everything the App Intent queued while Kerb was closed. Runs on app
-/// open and every resume (kerb_startup section 1).
+/// open and every resume (kerb_startup section 1). Each payment leaves the
+/// queue only once it's saved.
 Future<void> kerbDrainApplePayQueue() async {
-  final List<Map<dynamic, dynamic>> items = await drainPendingApplePay();
+  // The old database is about to be replaced: keep the taps for the new one.
+  if (await kerbRestorePending(KerbStore.instance)) return;
+  final List<Map<dynamic, dynamic>> items = await pendingApplePay();
   if (items.isEmpty) return;
   await _prepareAllowance();
-  await kerbApplePayLogger.logQueue(items);
+  await kerbApplePayLogger.logQueue(items, onDone: clearPendingApplePay);
 }

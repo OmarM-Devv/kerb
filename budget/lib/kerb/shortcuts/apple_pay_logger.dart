@@ -8,16 +8,22 @@
 //   3. category from MerchantCategoriser, else a default expense category;
 //   4. insert, show "safe to spend today", re-check caps.
 //
+// A payment in another currency isn't logged: only Monzo knows what it cost
+// in pounds. One on another bank's card goes to that card's account, not
+// Monzo's. Best guesses are listed for review (monzo/sync_review.dart).
+//
 // Depends only on interfaces (ApplePayBackend, KerbTxnSource, KerbStore), so
 // it is tested with fakes. The app wiring is in apple_pay_app.dart.
 
 import 'package:budget/kerb/categorise/categoriser.dart';
 import 'package:budget/kerb/dedupe/dedupe.dart';
 import 'package:budget/kerb/kerb_store.dart';
+import 'package:budget/kerb/monzo/sync_review.dart';
 import 'package:budget/kerb/payday/kerb_data.dart';
 import 'package:budget/kerb/payday/money.dart';
 import 'package:budget/kerb/payday/payday_math.dart';
 import 'package:budget/kerb/payday/payday_service.dart';
+import 'package:budget/kerb/shortcuts/apple_pay_card.dart';
 import 'package:budget/kerb/shortcuts/apple_pay_event.dart';
 import 'package:flutter/foundation.dart';
 
@@ -34,8 +40,9 @@ abstract class ApplePayBackend {
 
   Future<List<CategoryInfo>> expenseCategories();
 
-  /// The "Monzo" wallet if there is one, else the selected wallet.
-  Future<String> walletPk();
+  /// The account to log to: Monzo's, or for [otherCard] (the name of a card
+  /// that isn't Monzo's) the one [walletForCard] picks.
+  Future<String> walletPk({String? otherCard});
 
   /// Inserts the transaction and returns its pk (null if it failed).
   Future<String?> insert({
@@ -55,6 +62,9 @@ enum ApplePayLogStatus {
   duplicateDelivery,
   alreadyFromMonzo,
   invalid,
+
+  /// Not in pounds, so left for Monzo sync.
+  foreignCurrency,
   noCategory,
   failed,
 }
@@ -96,6 +106,29 @@ String? defaultExpenseCategoryPk(List<CategoryInfo> categories) {
   final List<CategoryInfo> sorted = List.of(categories)
     ..sort((a, b) => a.order.compareTo(b.order));
   return sorted.first.pk;
+}
+
+typedef WalletInfo = ({String pk, String name});
+
+/// Account for a payment on [otherCard] (null = Monzo or unknown card).
+/// Monzo: the "Monzo" account, else the selected one. Another card: the
+/// account named like it, else the selected one, else any that isn't Monzo.
+/// Null when Monzo is the only account.
+String? walletForCard(
+    String? otherCard, List<WalletInfo> wallets, String selectedPk) {
+  bool isMonzo(WalletInfo w) => w.name.trim().toLowerCase() == "monzo";
+  if (otherCard == null) {
+    return wallets.where(isMonzo).firstOrNull?.pk ?? selectedPk;
+  }
+  final List<WalletInfo> rest = wallets.where((w) => !isMonzo(w)).toList();
+  final String card = " ${normaliseMerchant(otherCard)} ";
+  for (final WalletInfo w in rest) {
+    final String name = normaliseMerchant(w.name);
+    if (name.length >= 3 && card.contains(" $name ")) return w.pk;
+  }
+  return (rest.where((w) => w.pk == selectedPk).firstOrNull ??
+          rest.firstOrNull)
+      ?.pk;
 }
 
 /// The existing Apple Pay log that [event] is a repeat delivery of, or null.
@@ -141,6 +174,7 @@ DedupeEntry? findRepeatDelivery(
     case ApplePayLogStatus.duplicateDelivery:
       return null;
     case ApplePayLogStatus.invalid:
+    case ApplePayLogStatus.foreignCurrency:
       return (title: "Apple Pay payment not logged", description: r.error);
     case ApplePayLogStatus.noCategory:
       return (
@@ -226,7 +260,32 @@ class ApplePayLogger {
     return r;
   }
 
+  Future<void> _flag(ApplePayEvent event, String text) => SyncReview.add(
+      _store ?? KerbStore.instance,
+      SyncReview(
+          id: "tap-${event.time.toUtc().toIso8601String()}", text: text));
+
   Future<ApplePayLogResult> _log(ApplePayEvent event) async {
+    final MonzoCards cards =
+        await MonzoCards.load(_store ?? KerbStore.instance);
+    final bool otherCard = cards.isOther(event.card);
+    if (event.foreignAmount != null) {
+      final String what = event.merchant.isEmpty
+          ? event.foreignAmount!
+          : "${event.foreignAmount} at ${event.merchant}";
+      if (otherCard) {
+        await _flag(
+            event,
+            "$what (${event.card}) isn't in pounds, so Kerb didn't log it. "
+            "Add it yourself in pounds.");
+      }
+      return ApplePayLogResult(ApplePayLogStatus.foreignCurrency,
+          event: event,
+          error: otherCard
+              ? "$what isn't in pounds. Add it yourself."
+              : "$what isn't in pounds. Monzo sync will add it.");
+    }
+
     final List<DedupeEntry> nearby =
         await backend.autoLoggedNear(event.time, defaultDedupeWindow);
 
@@ -242,10 +301,18 @@ class ApplePayLogger {
       time: event.time,
       merchant: event.merchant,
       source: KerbTxnOrigin.applePay,
+      otherCard: otherCard,
     );
     final DedupeEntry? monzo = findDuplicate(
         incoming, nearby.where((e) => e.source == KerbTxnOrigin.monzo));
     if (monzo != null) {
+      if (isUncertainMatch(incoming, monzo)) {
+        await _flag(
+            event,
+            "A ${formatGbp(-event.amount)} Apple Pay tap looks like the Monzo "
+            "payment to ${monzo.merchant}, so it was counted once. If they "
+            "were separate, add the tap yourself.");
+      }
       return ApplePayLogResult(ApplePayLogStatus.alreadyFromMonzo,
           event: event, matchedId: monzo.id);
     }
@@ -265,7 +332,7 @@ class ApplePayLogger {
       amount: event.amount,
       note: event.note,
       categoryPk: categoryPk,
-      walletPk: await backend.walletPk(),
+      walletPk: await backend.walletPk(otherCard: otherCard ? event.card : null),
       date: event.time,
     );
     if (pk == null) {
@@ -285,12 +352,24 @@ class ApplePayLogger {
         safeToSpend: safe);
   }
 
-  /// Logs every item queued by the App Intent.
-  Future<List<ApplePayLogResult>> logQueue(
-      List<Map<dynamic, dynamic>> items) async {
+  /// Logs every item queued by the App Intent. [onDone] is called for each
+  /// one that's finished with; one that couldn't be saved stays queued.
+  Future<List<ApplePayLogResult>> logQueue(List<Map<dynamic, dynamic>> items,
+      {Future<void> Function(Map<dynamic, dynamic> item)? onDone}) async {
     final List<ApplePayLogResult> results = [];
     for (final Map<dynamic, dynamic> item in items) {
-      results.add(await logParsed(applePayEventFromQueueItem(item, _clock())));
+      ApplePayLogResult r;
+      try {
+        r = await logParsed(applePayEventFromQueueItem(item, _clock()));
+      } catch (e) {
+        debugPrint("Kerb Apple Pay: save failed: ${e.runtimeType}");
+        r = const ApplePayLogResult(ApplePayLogStatus.failed);
+      }
+      results.add(r);
+      if (r.status != ApplePayLogStatus.failed &&
+          r.status != ApplePayLogStatus.noCategory) {
+        await onDone?.call(item);
+      }
     }
     if (items.isNotEmpty) {
       debugPrint("Kerb Apple Pay: processed ${items.length} queued item(s)");
@@ -304,7 +383,7 @@ class ApplePayLogger {
       ApplePayEvent(
         merchant: "Kerb test",
         amount: -0.01,
-        card: "Test",
+        card: "",
         time: _clock(),
         source: ApplePaySource.test,
       ),
