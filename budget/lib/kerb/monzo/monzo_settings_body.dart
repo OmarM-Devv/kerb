@@ -4,6 +4,7 @@
 import 'package:budget/kerb/monzo/monzo_models.dart';
 import 'package:budget/kerb/monzo/own_accounts.dart';
 import 'package:budget/kerb/monzo/monzo_service.dart';
+import 'package:budget/kerb/monzo/sync_review.dart';
 import 'package:flutter/material.dart';
 
 class MonzoSettingsBody extends StatefulWidget {
@@ -21,13 +22,20 @@ class _MonzoSettingsBodyState extends State<MonzoSettingsBody> {
   final TextEditingController _ownPayees = TextEditingController();
   bool _editingCredentials = false;
   bool _busy = false;
+  List<SyncReview> _reviews = const [];
 
   MonzoService get _service => widget.service;
 
   @override
   void initState() {
     super.initState();
+    _service.status.addListener(_loadReviews);
     _load();
+  }
+
+  Future<void> _loadReviews() async {
+    final List<SyncReview> all = await _service.reviews();
+    if (mounted) setState(() => _reviews = all);
   }
 
   Future<void> _load() async {
@@ -45,6 +53,7 @@ class _MonzoSettingsBodyState extends State<MonzoSettingsBody> {
 
   @override
   void dispose() {
+    _service.status.removeListener(_loadReviews);
     _clientId.dispose();
     _clientSecret.dispose();
     _ownPayees.dispose();
@@ -147,6 +156,7 @@ class _MonzoSettingsBodyState extends State<MonzoSettingsBody> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _StatusCard(status: status),
+              for (final SyncReview r in _reviews) _reviewCard(r),
               const SizedBox(height: 16),
               if (needsCredentials) ..._credentialFields() else
                 _CredentialsSaved(
@@ -171,6 +181,46 @@ class _MonzoSettingsBodyState extends State<MonzoSettingsBody> {
       },
     );
   }
+
+  // Kerb: a payment sync couldn't place for certain. One row was kept.
+  Widget _reviewCard(SyncReview r) => Card(
+        key: Key("monzo-review-${r.id}"),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text("Check this payment",
+                  style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 4),
+              Text(r.text),
+              Wrap(spacing: 8, children: [
+                TextButton(
+                  key: Key("monzo-review-ok-${r.id}"),
+                  onPressed: _busy
+                      ? null
+                      : () => _run(() async {
+                            await _service.confirmReview(r);
+                            await _loadReviews();
+                          }),
+                  child: Text(r.matchedTo == null ? "Done" : "Same payment"),
+                ),
+                if (r.matchedTo != null)
+                  TextButton(
+                    key: Key("monzo-review-split-${r.id}"),
+                    onPressed: _busy
+                        ? null
+                        : () => _run(() async {
+                              await _service.splitReview(r);
+                              await _loadReviews();
+                            }),
+                    child: const Text("Separate payment"),
+                  ),
+              ]),
+            ],
+          ),
+        ),
+      );
 
   // Kerb: transfers to his own accounts elsewhere are not spending.
   List<Widget> _ownAccountFields(MonzoStatus status) => [

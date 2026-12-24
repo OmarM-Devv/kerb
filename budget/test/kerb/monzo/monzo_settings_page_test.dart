@@ -2,6 +2,7 @@ import 'package:budget/kerb/monzo/monzo_service.dart';
 import 'package:budget/kerb/monzo/monzo_settings_body.dart';
 import 'package:budget/kerb/monzo/monzo_state.dart';
 import 'package:budget/kerb/monzo/secret_store.dart';
+import 'package:budget/kerb/monzo/sync_review.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -57,6 +58,21 @@ void main() {
         findsOneWidget);
     // No network calls are made just by connecting (only Safari opens).
     expect(rig.fake.requests, isEmpty);
+  });
+
+  testWidgets('a payment Kerb was unsure about is listed until he decides',
+      (tester) async {
+    final MonzoTestRig rig = MonzoTestRig();
+    await SyncReview.add(rig.store,
+        const SyncReview(id: 'tx_1', text: 'Fake doubt', matchedTo: 'pk'));
+    await tester.pumpWidget(host(rig.service()));
+    await tester.pumpAndSettle();
+    expect(find.text('Fake doubt'), findsOneWidget);
+    expect(find.text('Separate payment'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('monzo-review-ok-tx_1')));
+    await tester.pumpAndSettle();
+    expect(find.text('Fake doubt'), findsNothing);
+    expect(await SyncReview.load(rig.store), isEmpty);
   });
 
   testWidgets('connected: shows account, balance, Sync now and Disconnect',

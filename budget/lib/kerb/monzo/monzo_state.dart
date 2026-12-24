@@ -110,6 +110,7 @@ class MonzoImportRecord {
     this.linkedApplePay = false,
     this.claimedByApplePay = false,
     this.deleted = false,
+    this.keepCategory = false,
   });
 
   /// App transactionPk.
@@ -133,6 +134,10 @@ class MonzoImportRecord {
   /// The app transaction was deleted by the user; never re-create it.
   bool deleted;
 
+  /// The user moved it out of the own-accounts category, so sync must
+  /// not move it back.
+  bool keepCategory;
+
   Map<String, dynamic> toJson() => {
         "pk": pk,
         "c": categoryPk,
@@ -144,6 +149,7 @@ class MonzoImportRecord {
         if (linkedApplePay) "l": 1,
         if (claimedByApplePay) "a": 1,
         if (deleted) "d": 1,
+        if (keepCategory) "k": 1,
       };
 
   static MonzoImportRecord? fromJson(dynamic j) {
@@ -161,6 +167,7 @@ class MonzoImportRecord {
       linkedApplePay: j["l"] == 1,
       claimedByApplePay: j["a"] == 1,
       deleted: j["d"] == 1,
+      keepCategory: j["k"] == 1,
     );
   }
 }

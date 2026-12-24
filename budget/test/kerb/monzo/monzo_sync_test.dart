@@ -276,7 +276,7 @@ void main() {
     rig.fake.addTx(fakeTx('tx_del', now.subtract(const Duration(days: 1)), -100,
         merchant: 'Fake Deleted'));
     await rig.sync.run();
-    rig.ledger.transactions.clear();
+    rig.ledger.deleteInApp((await map()).records['tx_del']!.pk);
     rig.fake.now = now.add(const Duration(hours: 1));
     final MonzoSyncResult r = await rig.sync.run(forceFull: true);
     expect(r.inserted, 0);

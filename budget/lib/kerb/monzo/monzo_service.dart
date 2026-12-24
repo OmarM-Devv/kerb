@@ -17,6 +17,7 @@ import 'package:budget/kerb/payday/payday_store.dart';
 import 'package:budget/kerb/monzo/monzo_sync.dart';
 import 'package:budget/kerb/monzo/own_accounts.dart';
 import 'package:budget/kerb/monzo/secret_store.dart';
+import 'package:budget/kerb/monzo/sync_review.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
@@ -417,6 +418,11 @@ class MonzoService {
     _balance = null;
     await refreshStatus();
   }
+
+  /// Payments Kerb wasn't sure about, for him to check.
+  Future<List<SyncReview>> reviews() => SyncReview.load(store);
+  Future<void> confirmReview(SyncReview r) => sync.confirmMatch(r);
+  Future<void> splitReview(SyncReview r) => sync.splitMatch(r);
 
   Future<List<MonzoPot>> pots() async {
     final String? accountId = await api.secrets.read(MonzoSecretKeys.accountId);

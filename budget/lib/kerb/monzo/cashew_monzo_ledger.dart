@@ -3,6 +3,7 @@
 
 import 'package:budget/database/tables.dart';
 import 'package:budget/kerb/monzo/monzo_ledger.dart';
+import 'package:budget/kerb/shortcuts/apple_pay_card.dart';
 import 'package:budget/pages/addWalletPage.dart'
     show initializeBalanceCorrectionCategory;
 import 'package:budget/struct/databaseGlobal.dart';
@@ -27,11 +28,15 @@ class CashewMonzoLedger implements MonzoLedger {
         return w.walletPk;
       }
     }
+    return createGbpWallet(walletName);
+  }
+
+  static Future<String> createGbpWallet(String name) async {
     final int count = (await database.getTotalCountOfWallets()).first ?? 0;
     final int rowId = await database.createOrUpdateWallet(
       TransactionWallet(
         walletPk: "-1",
-        name: walletName,
+        name: name,
         colour: null,
         dateCreated: DateTime.now(),
         dateTimeModified: null,
@@ -158,13 +163,39 @@ class CashewMonzoLedger implements MonzoLedger {
 
   @override
   Future<List<LedgerTransaction>> applePayTransactionsBetween(
-      DateTime start, DateTime end) async {
+          DateTime start, DateTime end) =>
+      _addedBy(MethodAdded.applePay, start, end);
+
+  @override
+  Future<List<LedgerTransaction>> monzoTransactionsBetween(
+          DateTime start, DateTime end) =>
+      _addedBy(MethodAdded.monzo, start, end);
+
+  static Future<List<LedgerTransaction>> _addedBy(
+      MethodAdded method, DateTime start, DateTime end) async {
     final List<Transaction> rows = await (database.select(database.transactions)
           ..where((t) =>
-              t.methodAdded.equalsValue(MethodAdded.applePay) &
+              t.methodAdded.equalsValue(method) &
               t.dateCreated.isBetweenValues(start.toLocal(), end.toLocal())))
         .get();
     return rows.map(_toLedger).toList();
+  }
+
+  @override
+  Future<LedgerTransaction?> find(String pk) async {
+    final Transaction? t = await database.tryGetTransactionFromPk(pk);
+    return t == null ? null : _toLedger(t);
+  }
+
+  @override
+  Future<Set<String>> deletedInApp(Iterable<String> pks) async {
+    final Set<String> wanted = pks.toSet();
+    return {
+      for (final DeleteLog log in await database.getAllDeleteLogs())
+        if (log.type == DeleteLogType.Transaction &&
+            wanted.contains(log.entryPk))
+          log.entryPk
+    };
   }
 
   @override
@@ -190,5 +221,6 @@ class CashewMonzoLedger implements MonzoLedger {
         date: t.dateCreated,
         categoryPk: t.categoryFk,
         walletPk: t.walletFk,
+        card: cardFromNote(t.note),
       );
 }

@@ -20,6 +20,7 @@ class LedgerTransaction {
     required this.date,
     required this.categoryPk,
     required this.walletPk,
+    this.card = "",
   });
 
   final String pk;
@@ -30,6 +31,11 @@ class LedgerTransaction {
   final DateTime date;
   final String categoryPk;
   final String walletPk;
+
+  /// Card an Apple Pay tap was made with, "" when unknown.
+  final String card;
+
+  int get pence => (amount * 100).round();
 }
 
 abstract class MonzoLedger {
@@ -74,6 +80,17 @@ abstract class MonzoLedger {
   Future<List<LedgerTransaction>> applePayTransactionsBetween(
       DateTime start, DateTime end);
 
+  /// Transactions Kerb imported from Monzo, dated between [start] and [end].
+  Future<List<LedgerTransaction>> monzoTransactionsBetween(
+      DateTime start, DateTime end);
+
+  /// The transaction as it is in the app now, or null if missing.
+  Future<LedgerTransaction?> find(String pk);
+
+  /// Which of [pks] were deleted in the app (as opposed to never having been
+  /// in this database, e.g. after restoring an older backup).
+  Future<Set<String>> deletedInApp(Iterable<String> pks);
+
   /// Current categoryFk for each pk that still exists (deleted ones are
   /// simply absent from the result).
   Future<Map<String, String>> currentCategories(Iterable<String> pks);
@@ -101,8 +118,18 @@ class InMemoryMonzoLedger implements MonzoLedger {
 
   /// pks of transactions that came from Apple Pay.
   final Set<String> applePayPks = {};
+
+  /// pks of transactions imported from Monzo.
+  final Set<String> monzoPks = {};
+  final Set<String> deletedPks = {};
   final Map<String, String> wallets = {};
   int _next = 1;
+
+  /// Deletes like the app does: Cashew logs every deletion.
+  void deleteInApp(String pk) {
+    transactions.remove(pk);
+    deletedPks.add(pk);
+  }
 
   void addApplePay(LedgerTransaction t) {
     transactions[t.pk] = t;
@@ -145,6 +172,7 @@ class InMemoryMonzoLedger implements MonzoLedger {
       date: t.date,
       categoryPk: categoryPk,
       walletPk: t.walletPk,
+      card: t.card,
     );
     return true;
   }
@@ -173,6 +201,7 @@ class InMemoryMonzoLedger implements MonzoLedger {
     required String walletPk,
   }) async {
     final String pk = "txn-${_next++}";
+    monzoPks.add(pk);
     transactions[pk] = LedgerTransaction(
       pk: pk,
       name: name,
@@ -195,6 +224,7 @@ class InMemoryMonzoLedger implements MonzoLedger {
       date: t.date,
       categoryPk: t.categoryPk,
       walletPk: t.walletPk,
+      card: t.card,
     );
     return true;
   }
@@ -210,6 +240,7 @@ class InMemoryMonzoLedger implements MonzoLedger {
       date: t.date,
       categoryPk: t.categoryPk,
       walletPk: walletPk,
+      card: t.card,
     );
     return true;
   }
@@ -224,6 +255,23 @@ class InMemoryMonzoLedger implements MonzoLedger {
             !t.date.isAfter(end))
         .toList();
   }
+
+  @override
+  Future<List<LedgerTransaction>> monzoTransactionsBetween(
+          DateTime start, DateTime end) async =>
+      transactions.values
+          .where((t) =>
+              monzoPks.contains(t.pk) &&
+              !t.date.isBefore(start) &&
+              !t.date.isAfter(end))
+          .toList();
+
+  @override
+  Future<LedgerTransaction?> find(String pk) async => transactions[pk];
+
+  @override
+  Future<Set<String>> deletedInApp(Iterable<String> pks) async =>
+      pks.toSet().intersection(deletedPks);
 
   @override
   Future<Map<String, String>> currentCategories(Iterable<String> pks) async {
