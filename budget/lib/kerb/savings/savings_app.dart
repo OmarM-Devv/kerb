@@ -118,7 +118,7 @@ class SavingsMonitor extends ChangeNotifier {
       plan = BillPlan(listed, txns, period, now);
       next = Forecast(settings, await CapsStore().loadCaps(), config.food,
           rows, rules, now, await store.getJson(choicesKey) ?? {},
-          payPeriod: period, listedUnpaid: plan.unpaidPence);
+          payPeriod: period, listed: plan);
       final balance = await LastBalance.load(store, now);
       if (balance != null) {
         short = plan.shortfall(balance.availablePence(txns) -

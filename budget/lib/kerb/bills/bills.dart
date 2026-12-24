@@ -378,8 +378,3 @@ class ListedPayments {
     return false;
   }
 }
-
-/// What to hold back for bills: the larger of what Kerb worked out from past
-/// payments and what he listed, so a bill in both is never counted twice.
-int billsToHold({required int detected, required int listed}) =>
-    detected > listed ? detected : listed;

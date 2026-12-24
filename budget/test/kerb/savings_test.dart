@@ -85,7 +85,7 @@ void main() {
       for (int m = 5; m < 8; m++)
         Entry(DateTime(2024, m, 5), 'Fake Old', 'Subscriptions', -500)
     ]);
-    expect(f.subscriptions, 0);
+    expect(f.current.subscriptions, 0);
     expect(f.current.savings, 0);
     expect(paydayMessage(f.current, formatGbpCompact), isNot(contains('Move')));
   });
