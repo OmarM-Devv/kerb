@@ -7,6 +7,7 @@
 
 import 'dart:async';
 
+import 'package:budget/kerb/kerb_backup.dart';
 import 'package:budget/kerb/kerb_store.dart';
 import 'package:budget/kerb/monzo/monzo_api.dart';
 import 'package:budget/kerb/monzo/monzo_models.dart';
@@ -313,6 +314,11 @@ class MonzoService {
       await refreshStatus();
       return null;
     }
+    if (await kerbRestorePending(store)) {
+      _say("Close and reopen Kerb to finish restoring your backup.");
+      await refreshStatus();
+      return null;
+    }
     _transient = MonzoPhase.syncing;
     await refreshStatus();
     try {
@@ -341,6 +347,7 @@ class MonzoService {
 
   Future<MonzoSyncResult> importStatement(List<MonzoTransaction> rows) async {
     if (_polling || _running!=null) throw StateError('Sync in progress');
+    if (await kerbRestorePending(store)) throw StateError('Restore pending');
     final job = sync.importStatement(rows);
     _running = job;
     try {

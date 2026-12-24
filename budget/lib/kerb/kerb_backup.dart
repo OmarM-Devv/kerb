@@ -1,0 +1,97 @@
+// Kerb: carries Kerb's own state (KerbStore) inside Cashew's backup file.
+//
+// Cashew's backup is a copy of db.sqlite, and its own settings travel as row
+// 0 of the settings table. Kerb's go in row [kerbSettingsPk] as JSON, so the
+// Monzo import map always matches the transactions it was saved with. Cashew
+// and older Kerb builds only read row 0 and ignore it.
+//
+// Monzo tokens and secrets are in the Keychain, never in KerbStore, so they
+// can't end up here; [_secretKey] is a second guard.
+//
+// Pure Dart apart from KerbStore; the database part is kerb_backup_app.dart.
+
+import 'dart:convert';
+
+import 'package:budget/kerb/kerb_store.dart';
+import 'package:budget/kerb/monzo/monzo_state.dart';
+import 'package:budget/kerb/payday/last_balance.dart';
+
+const int kerbSettingsPk = 1;
+
+const String _pendingKey = "restore.pending";
+
+/// Only true of this phone right now: neither saved nor overwritten.
+const Set<String> _deviceOnly = {_pendingKey, LastBalance.storeKey};
+
+final RegExp _secretKey =
+    RegExp("secret|token|password", caseSensitive: false);
+
+bool _travels(String key) =>
+    !_deviceOnly.contains(key) && !_secretKey.hasMatch(key);
+
+/// The database file has been replaced but the app hasn't restarted yet:
+/// Kerb must not sync against it.
+Future<bool> kerbRestorePending(KerbStore store) async =>
+    await store.getString(_pendingKey) != null;
+
+Future<void> kerbMarkRestorePending(KerbStore store) =>
+    store.setString(_pendingKey, "1");
+
+Future<void> kerbClearRestorePending(KerbStore store) =>
+    store.setString(_pendingKey, null);
+
+Future<String> encodeKerbState(KerbStore store) async => jsonEncode({
+      "kerb": 1,
+      "values": {
+        for (final e in (await store.readAll()).entries)
+          if (_travels(e.key)) e.key: e.value
+      },
+    });
+
+/// Replaces Kerb's state with what [json] holds. Returns false, changing
+/// nothing, when there is none (a backup from an older build): sync then
+/// works out which payments the restored database already has.
+Future<bool> applyKerbState(KerbStore store, String? json) async {
+  final Map<String, String> saved = {};
+  try {
+    final dynamic values =
+        ((json == null ? null : jsonDecode(json)) as Map?)?["values"];
+    if (values is! Map) return false;
+    values.forEach((k, v) {
+      if (k is String && v is String && _travels(k)) saved[k] = v;
+    });
+  } catch (_) {
+    return false;
+  }
+
+  // The Monzo login belongs to this phone's Keychain, not to the backup.
+  const List<String> login = [
+    "redirectUri",
+    "accountLabel",
+    "accountCreated",
+    "approvedAt",
+    "lastError",
+  ];
+  final Map<String, dynamic>? here = await store.getJson(MonzoSyncState.storeKey);
+  final InMemoryKerbStore merged = InMemoryKerbStore()..values.addAll(saved);
+  final Map<String, dynamic> state =
+      await merged.getJson(MonzoSyncState.storeKey) ?? {};
+  state.remove("lastError");
+  if (here?["approvedAt"] != null) {
+    for (final String key in login) {
+      state.remove(key);
+      if (here![key] != null) state[key] = here[key];
+    }
+  }
+  await merged.setJson(MonzoSyncState.storeKey, state);
+
+  for (final e in merged.values.entries) {
+    await store.setString(e.key, e.value);
+  }
+  for (final String key in (await store.readAll()).keys) {
+    if (_travels(key) && !merged.values.containsKey(key)) {
+      await store.setString(key, null);
+    }
+  }
+  return true;
+}

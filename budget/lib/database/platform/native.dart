@@ -1,5 +1,7 @@
 // native.dart
 import 'package:budget/database/tables.dart';
+import 'package:budget/kerb/kerb_backup.dart';
+import 'package:budget/kerb/kerb_store.dart';
 import 'package:budget/struct/databaseGlobal.dart';
 import 'package:drift/native.dart';
 import 'package:path_provider/path_provider.dart';
@@ -42,4 +44,6 @@ Future overwriteDefaultDB(Uint8List dataStore) async {
   await dbFile.writeAsBytes(dataStore);
   // we need to be able to sync with others after the restore
   await sharedPreferences.setString("dateOfLastSyncedWithClient", "{}");
+  // Kerb: finished on the next launch, when the restored database opens.
+  await kerbMarkRestorePending(KerbStore.instance);
 }

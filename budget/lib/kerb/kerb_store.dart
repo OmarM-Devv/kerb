@@ -5,7 +5,7 @@
 //
 // Everything Kerb keeps here is namespaced with the "kerb." prefix and stored
 // as JSON strings in SharedPreferences, so it stays out of Cashew's own
-// settings map and backup format.
+// settings map. kerb_backup.dart copies it into Cashew's backup file.
 
 import 'dart:convert';
 
@@ -14,6 +14,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 abstract class KerbStore {
   Future<String?> getString(String key);
   Future<void> setString(String key, String? value);
+
+  /// Everything stored, by key (without the prefix).
+  Future<Map<String, String>> readAll();
 
   Future<Map<String, dynamic>?> getJson(String key) async {
     final String? raw = await getString(key);
@@ -52,6 +55,16 @@ class SharedPrefsKerbStore extends KerbStore {
       await prefs.setString(prefix + key, value);
     }
   }
+
+  @override
+  Future<Map<String, String>> readAll() async {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    return {
+      for (final String key in prefs.getKeys())
+        if (key.startsWith(prefix) && prefs.get(key) is String)
+          key.substring(prefix.length): prefs.getString(key)!
+    };
+  }
 }
 
 class InMemoryKerbStore extends KerbStore {
@@ -68,4 +81,7 @@ class InMemoryKerbStore extends KerbStore {
       values[key] = value;
     }
   }
+
+  @override
+  Future<Map<String, String>> readAll() async => {...values};
 }

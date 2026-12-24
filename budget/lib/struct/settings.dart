@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:budget/database/tables.dart';
 import 'package:budget/functions.dart';
+import 'package:budget/kerb/kerb_backup_app.dart';
 import 'package:budget/main.dart';
 import 'package:budget/pages/editHomePage.dart';
 import 'package:budget/widgets/framework/pageFramework.dart';
@@ -74,6 +75,9 @@ Future<bool> initializeSettings() async {
       }
     }
   }
+
+  // Kerb: put back what was saved with a just-restored backup.
+  await kerbFinishRestore();
 
   appStateSettings = userSettings;
   print(
@@ -332,6 +336,8 @@ Future backupSettings() async {
     ),
   );
   print("Created settings entry in DB");
+  // Kerb: its own settings and Monzo import map travel with the backup.
+  await kerbSaveStateForBackup();
 }
 
 class TranslationsHelp extends StatelessWidget {
