@@ -226,7 +226,8 @@ class Forecast {
       everydayCycles++;
       cycle = currentPayPeriod(settings, addDays(cycle.start, -1));
     }
-    everydayPerDay = days == 0 ? 0 : spent / days;
+    _everydaySpent = spent;
+    _everydayDays = days;
   }
 
   /// Pay cycles averaged for everyday spending.
@@ -236,7 +237,13 @@ class Forecast {
   /// allows. After it, a payment has stopped.
   static const int monthlyGap = 35;
   int everydayCycles = 0;
-  late final double everydayPerDay;
+  late final int _everydaySpent, _everydayDays;
+
+  /// Everyday spending at the average daily rate, rounded up to the penny.
+  int _everydayIn(DateRange cycle) => _everydayDays == 0
+      ? 0
+      : (_everydaySpent * cycle.lengthInDays + _everydayDays - 1) ~/
+          _everydayDays;
   final PaydaySettings settings;
   final List<CategoryCap> caps;
   final int weekly;
@@ -274,7 +281,7 @@ class Forecast {
       reserve: _pence(settings.setAside),
       caps: capAllowance(caps, cycle),
       weekly: weekly,
-      everyday: (everydayPerDay * cycle.lengthInDays).ceil(),
+      everyday: _everydayIn(cycle),
       everydayCycles: everydayCycles);
   List<PayPlan> upcoming(int count) => [
         for (final start
