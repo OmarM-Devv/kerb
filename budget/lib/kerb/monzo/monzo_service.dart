@@ -156,10 +156,10 @@ class MonzoService {
       phase = state.approvedAt != null
           ? MonzoPhase.needsReconnect
           : MonzoPhase.readyToConnect;
-    } else if (state.approvedAt == null) {
-      phase = MonzoPhase.waitingForApproval;
     } else if (state.lastError == "reconnect") {
       phase = MonzoPhase.needsReconnect;
+    } else if (state.approvedAt == null) {
+      phase = MonzoPhase.waitingForApproval;
     } else {
       phase = MonzoPhase.connected;
     }
@@ -280,6 +280,12 @@ class MonzoService {
         await refreshStatus();
       }
       return false;
+    } on MonzoAuthExpired {
+      // For example tokens left in the Keychain by an earlier install.
+      _transient = null;
+      await _markReconnect("Monzo login expired. Tap Connect to log in again.");
+      await refreshStatus();
+      return false;
     } finally {
       _polling = false;
     }
@@ -370,12 +376,12 @@ class MonzoService {
       if (!await api.hasTokens()) return;
       if (_polling || _running != null) return;
       final MonzoSyncState state = await MonzoSyncState.load(store);
+      if (state.lastError == "reconnect") return;
       if (state.approvedAt == null) {
         // Approved in the Monzo app while Kerb was closed or suspended?
         unawaited(waitForApprovalAndImport());
         return;
       }
-      if (state.lastError == "reconnect") return;
       final DateTime? last = state.lastSyncAt;
       if (last != null && _now().toUtc().difference(last) < autoSyncThrottle) {
         return;
