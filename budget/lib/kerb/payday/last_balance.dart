@@ -34,12 +34,12 @@ class LastBalance {
 
   /// The balance now: the synced figure less anything logged after it (an
   /// Apple Pay tap since the last sync).
-  double availableNow(Iterable<KerbTxn> txns) {
-    double pounds = pence / 100;
+  int availablePence(Iterable<KerbTxn> txns) {
+    int now = pence;
     for (final KerbTxn t in txns) {
       if (t.isTransfer) continue;
-      if (t.date.toUtc().isAfter(at)) pounds += t.amount;
+      if (t.date.toUtc().isAfter(at)) now += t.pence;
     }
-    return pounds;
+    return now;
   }
 }

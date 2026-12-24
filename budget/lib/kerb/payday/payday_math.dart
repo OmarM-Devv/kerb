@@ -9,10 +9,12 @@
 //                          - spent so far this period)
 //                         / days left including today
 //
-// Spending is expenses only (negative amounts that are not transfers).
+// Spending is expenses (negative amounts that are not transfers) less refunds
+// from the same payee. All sums are in whole pence.
 
 import 'dart:math' as math;
 
+import 'package:budget/kerb/dedupe/dedupe.dart';
 import 'package:budget/kerb/payday/dates.dart';
 import 'package:budget/kerb/payday/kerb_data.dart';
 import 'package:budget/kerb/payday/last_balance.dart';
@@ -270,39 +272,40 @@ class SafeToSpend {
   /// Base pay (+ overtime when counted).
   final double expectedIncome;
 
-  /// Income transactions received so far this period.
+  /// Income received so far this period, not counting refunds.
   final double actualIncome;
 
   /// The income the budget uses.
   final double income;
   final double setAside;
 
-  /// Spending so far this period (positive pounds).
+  /// Spending so far this period less refunds (positive pounds).
   final double spent;
 
-  /// Spending today (positive pounds), included in [spent].
+  /// Spending today, included in [spent]. Negative when refunds that came
+  /// in today are more than today's spending.
   final double spentToday;
 
   DateTime get nextPayday => period.end;
 
   /// What can be spent this period in total.
-  double get budget => income - setAside;
+  double get budget => (_pence(income) - _pence(setAside)) / 100;
 
-  double get remaining => budget - spent;
+  double get remaining => _remaining / 100;
+  int get _remaining => _pence(budget) - _pence(spent);
 
-  bool get isOverspent => _pence(remaining) < 0;
+  bool get isOverspent => _remaining < 0;
 
   /// Over the period budget by this much (0 when not overspent).
   double get overBy => isOverspent ? -remaining : 0;
 
   /// The budget alone, ignoring the balance.
-  double get budgetPerDay => isOverspent ? 0 : _roundDown(remaining / daysLeft);
+  double get budgetPerDay => _perDay(_remaining);
 
   /// What the account balance alone allows per day, when known.
   double? get balancePerDay {
     final double? b = balance;
-    if (b == null) return null;
-    return b <= 0 ? 0 : _roundDown(b / daysLeft);
+    return b == null ? null : _perDay(_pence(b));
   }
 
   /// True when there's less money in the account than the budget assumes
@@ -319,17 +322,20 @@ class SafeToSpend {
 
   /// The daily allowance as it stood at the start of today.
   double get dailyAllowanceAtStartOfToday {
-    double remainingAtStart = budget - (spent - spentToday);
-    final double? b = balance;
     // Today's spending already left the account: add it back.
-    if (b != null && b + spentToday < remainingAtStart) {
-      remainingAtStart = b + spentToday;
-    }
-    return remainingAtStart <= 0 ? 0 : _roundDown(remainingAtStart / daysLeft);
+    final int today = _pence(spentToday);
+    int atStart = _remaining + today;
+    final double? b = balance;
+    if (b != null) atStart = math.min(atStart, _pence(b) + today);
+    return _perDay(atStart);
   }
 
+  /// Rounds down to the penny, so "safe" never overstates.
+  double _perDay(int pence) => pence <= 0 ? 0 : pence ~/ daysLeft / 100;
+
   /// Today's allowance minus what was spent today (negative when over today).
-  double get leftForToday => dailyAllowanceAtStartOfToday - spentToday;
+  double get leftForToday =>
+      (_pence(dailyAllowanceAtStartOfToday) - _pence(spentToday)) / 100;
 }
 
 int _pence(double v) => (v * 100).round();
@@ -384,8 +390,10 @@ DateRange budgetFetchRange(PaydaySettings s, DateTime now) {
       nextPayday(s, scheduled.end));
 }
 
-/// Rounds down to the penny, so "safe" never overstates.
-double _roundDown(double v) => (v * 100 + 1e-6).floorToDouble() / 100;
+String _payee(KerbTxn t) {
+  final String name = normaliseMerchant(t.name);
+  return name.isEmpty ? "#${t.categoryPk}" : name;
+}
 
 /// Pure safe-to-spend calculation from [txns] (any range covering the period;
 /// transactions outside the period are ignored).
@@ -394,21 +402,34 @@ SafeToSpend computeSafeToSpend(
     {int heldPence = 0, LastBalance? balance}) {
   final DateTime today = dateOnly(now);
   final DateRange period = budgetPayPeriod(s, txns, today);
-  double spent = 0;
-  double spentToday = 0;
-  double actualIncome = 0;
+  // Money back counts as a refund only up to what was spent at that payee, so
+  // a gift or an unrecognised salary never looks like less spending.
+  final Map<String, int> refundable = {};
   for (final KerbTxn t in txns) {
-    if (t.isTransfer) continue;
-    if (!period.contains(t.date)) continue;
-    if (t.amount < 0) {
-      spent += -t.amount;
-      if (isSameDay(t.date.isUtc ? t.date.toLocal() : t.date, today)) {
-        spentToday += -t.amount;
-      }
-    } else {
-      actualIncome += t.amount;
+    if (t.isTransfer || t.pence >= 0) continue;
+    refundable.update(_payee(t), (n) => n - t.pence, ifAbsent: () => -t.pence);
+  }
+  int net = 0, netToday = 0, received = 0;
+  for (final KerbTxn t in txns) {
+    if (t.isTransfer || !period.contains(t.date)) continue;
+    int spend = -t.pence;
+    if (t.pence > 0) {
+      final int refund = t.incomeCategory == false
+          ? math.min(t.pence, refundable[_payee(t)] ?? 0)
+          : 0;
+      if (refund > 0) refundable.update(_payee(t), (n) => n - refund);
+      received += t.pence - refund;
+      spend = -refund;
+    }
+    net += spend;
+    if (isSameDay(t.date.isUtc ? t.date.toLocal() : t.date, today)) {
+      netToday += spend;
     }
   }
+  final int spent = math.max(0, net);
+  final int spentToday = spent - math.max(0, net - netToday);
+  final double actualIncome = received / 100;
+  final int aside = _pence(s.setAside) + heldPence;
   final double expected = s.expectedIncomeForPeriod;
   final double income = s.useActualIncomeIfHigher && actualIncome > expected
       ? actualIncome
@@ -420,11 +441,10 @@ SafeToSpend computeSafeToSpend(
     expectedIncome: expected,
     actualIncome: actualIncome,
     income: income,
-    setAside: s.setAside+heldPence/100,
-    spent: spent,
-    spentToday: spentToday,
-    balance: balance == null
-        ? null
-        : balance.availableNow(txns) - s.setAside - heldPence / 100,
+    setAside: aside / 100,
+    spent: spent / 100,
+    spentToday: spentToday / 100,
+    balance:
+        balance == null ? null : (balance.availablePence(txns) - aside) / 100,
   );
 }

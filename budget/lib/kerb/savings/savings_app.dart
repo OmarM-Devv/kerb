@@ -118,8 +118,8 @@ class SavingsMonitor extends ChangeNotifier {
           payPeriod: period, listedUnpaid: plan.unpaidPence);
       final balance = await LastBalance.load(store, now);
       if (balance != null) {
-        short = plan.shortfall(
-            ((balance.availableNow(txns) - settings.setAside) * 100).round());
+        short = plan.shortfall(balance.availablePence(txns) -
+            (settings.setAside * 100).round());
       }
     }
     _fund = await FundSettings.load(store);

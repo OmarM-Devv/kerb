@@ -291,6 +291,55 @@ void main() {
     });
   });
 
+  group('refunds', () {
+    const s = PaydaySettings(expectedIncome: 2000);
+    final now = DateTime(2027, 1, 31, 12); // Period 28 Jan to 25 Feb.
+    KerbTxn at(int day, double amount, String name, {String cat = '3'}) =>
+        KerbTxn(
+            id: '$day$amount$name',
+            amount: amount,
+            date: DateTime(2027, 1, day, 10),
+            categoryPk: cat,
+            incomeCategory: false,
+            name: name);
+    SafeToSpend of(List<KerbTxn> txns) => computeSafeToSpend(s, txns, now);
+
+    // Regression: £80 back from a shop left the £80 as spent.
+    test('money back from a shop reduces spending', () {
+      final r = of([at(29, -80, 'Fake Shoes'), at(30, 80, 'FAKE SHOES LTD')]);
+      expect(r.spent, 0);
+      expect(r.actualIncome, 0);
+      expect(r.safeToSpendToday, 76.92); // 2000 / 26
+      expect(of([at(29, -80, ''), at(30, 30, '')]).spent, 50);
+    });
+
+    test('money from someone else is not a refund', () {
+      final r = of([at(29, -900, 'Fake Landlord', cat: 't'),
+          at(30, 900, 'Fake Relative', cat: 't')]);
+      expect(r.spent, 900);
+      expect(r.actualIncome, 900);
+    });
+
+    test('never more than was spent there, nor below nothing spent', () {
+      final r = of([at(29, -10, 'Fake Friend'), at(30, 500, 'Fake Friend')]);
+      expect(r.spent, 0);
+      expect(r.actualIncome, 490);
+      // Bought last period, refunded in this one: only offsets spending.
+      final old = of([at(20, -80, 'Fake Shoes'), at(29, -50, 'Fake Grocer'),
+          at(30, 80, 'Fake Shoes')]);
+      expect(old.spent, 0);
+    });
+
+    test('a refund today does not change what today started with', () {
+      final r = of([at(29, -100, 'Fake Shoes'), at(31, -20, 'Fake Shoes'),
+          at(31, 100, 'Fake Shoes')]);
+      expect(r.spent, 20);
+      expect(r.spentToday, -80);
+      expect(r.dailyAllowanceAtStartOfToday, 73.07); // 1900 / 26
+      expect(r.leftForToday, 153.07);
+    });
+  });
+
   test('settings survive a JSON round trip', () {
     final PaydaySettings s = PaydaySettings(
       rule: PaydayRule.fourWeekly,

@@ -39,6 +39,8 @@ class KerbTxn {
 
   /// Payee, as shown in the app.
   final String name;
+
+  int get pence => (amount * 100).round();
 }
 
 class CategoryInfo {
