@@ -51,11 +51,13 @@ In Kerb, go to **Settings > Kerb > Apple Pay auto-log** and tap **Test it**. Ker
 ## What gets logged
 
 - The payment is saved as an expense with the merchant as its title and "Apple Pay · <card>" as its note. It goes into your Monzo account in Kerb if you've connected Monzo, otherwise your selected account.
+- A payment with another bank's card doesn't go into the Monzo account. Kerb uses the account with that bank's name, otherwise your selected account (or another that isn't Monzo). If Monzo is your only account, Kerb creates one named after the card. Kerb tells cards apart by the name Shortcuts sends, so fill in the **Card** field.
 - The category comes from what Kerb has learned for that merchant (if you re-categorise a payment, later ones from the same merchant follow your choice). Otherwise it goes into Shopping, or your first expense category. You're never asked, so logging is instant. Change it later if it's wrong.
 - After logging, Kerb shows **Safe to spend today** after this purchase and re-checks your category caps (80% and 100% alerts).
 
 ## Limits
 
+- A payment in another currency (for example €12.50) isn't logged, because only the bank knows what it cost in pounds. Monzo sync adds it. For another bank's card, Kerb reminds you to add it yourself.
 - It only fires for **Apple Pay taps** with your iPhone or Apple Watch. Online payments with card details, and payments with the physical card, aren't logged here. Monzo sync picks those up.
 - An amount iOS doesn't send, or that can't be read, isn't logged. If Kerb is open it says so; otherwise the payment arrives later through Monzo sync.
 
@@ -65,6 +67,9 @@ Kerb treats two records as the same purchase when they have the same amount to t
 
 - If Monzo sync has already imported the payment, the Apple Pay log is skipped.
 - If the Apple Pay log came first, which is the usual case, the later Monzo import links to it instead of adding a second transaction.
+- If iOS didn't send a merchant, the amount and time decide.
+- A tap with another bank's card only matches Monzo if it's the same shop within 2 minutes.
+- When a match isn't certain, Kerb counts the payment once and lists it under **Settings > Kerb > Monzo sync** as **Check this payment**.
 - If iOS delivers the same tap twice within 2 minutes, it's logged once.
 
 Pre-authorisations that settle at a different amount, such as some hotels and fuel pumps, won't match. In that case delete the Apple Pay entry by hand.
