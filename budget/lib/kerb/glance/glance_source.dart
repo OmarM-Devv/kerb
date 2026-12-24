@@ -37,6 +37,9 @@ class GlanceMonitor extends ValueNotifier<GlanceData?> {
   FoodRules _rules = FoodRules({});
   Future<void> _tail = Future.value();
 
+  /// The ledger from the last [update], newest first. Read-only.
+  List<Entry> get entries => List.unmodifiable(_entries ?? const []);
+
   /// [entries] must reach back to the start of the last pay period.
   Future<void> update(List<Entry> entries, FoodRules rules, DateTime now) =>
       _queue(() async {
