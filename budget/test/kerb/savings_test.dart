@@ -226,6 +226,17 @@ void main() {
     expect(await readPlannedSavings(store, period.end), 0);
   });
 
+  test('savings plans use the pay that starts each cycle', () {
+    final changing = pay.withChange(PayChange(
+        from: DateTime(2025, 3, 1),
+        dayOfMonth: 1,
+        incomePence: 200000,
+        firstPence: 90000));
+    final f = Forecast(changing, caps, 2500, rows, rules, now, {});
+    expect(f.current.toJson(), forecast(rows).current.toJson());
+    expect(f.upcoming(3).map((p) => p.income), [90000, 200000, 200000]);
+  });
+
   test('first setup on payday, no duplicates, date changes and old breakdowns',
       () {
     final f = forecast(rows);

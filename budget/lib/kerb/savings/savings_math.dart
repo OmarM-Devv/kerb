@@ -266,7 +266,9 @@ class Forecast {
 
   PayPlan forPeriod(DateRange cycle) => PayPlan(
       period: cycle,
-      income: _pence(settings.expectedIncomeForPeriod),
+      income: _pence(settings
+          .payFor(addDays(cycle.end, -1))
+          .expectedIncomeForPeriod),
       bills: _billsIn(cycle) + _listedIn(cycle),
       subscriptions: _due(_subscriptions, cycle),
       reserve: _pence(settings.setAside),
