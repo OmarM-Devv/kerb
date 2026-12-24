@@ -159,6 +159,16 @@ DateTime previousWorkingDay(DateTime d, {bool skipBankHolidays = true}) {
   return p;
 }
 
+/// [d], or the next working day when it's a weekend or bank holiday. Direct
+/// debits and standing orders due on such a day leave the account then.
+DateTime workingDayOnOrAfter(DateTime d) {
+  DateTime n = dateOnly(d);
+  while (_isNonWorkingDay(n, true)) {
+    n = addDays(n, 1);
+  }
+  return n;
+}
+
 /// Applies the weekend / bank holiday rules to a nominal payday.
 DateTime _adjust(DateTime nominal, PaydaySettings s) {
   final bool weekendMove = s.weekendToPreviousFriday && isWeekend(nominal);

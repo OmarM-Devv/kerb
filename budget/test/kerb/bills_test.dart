@@ -32,19 +32,39 @@ void main() {
     List<String> dues(Bill b, DateTime from, DateTime to) =>
         occurrences(b, DateRange(from, to)).map(isoDate).toList();
 
-    test("monthly, moved before weekends and bank holidays", () {
+    test("monthly, on the date he typed even on a bank holiday", () {
       const Bill first = Bill(id: "a", name: "A", pence: 1, day: 1);
       // 1 Jan 2027 is a bank holiday (Friday); 1 May 2027 is a Saturday.
       expect(dues(first, DateTime(2026, 12, 20), DateTime(2027, 3, 2)),
-          ["2026-12-31", "2027-02-01", "2027-03-01"]);
+          ["2027-01-01", "2027-02-01", "2027-03-01"]);
       expect(dues(first, DateTime(2027, 4, 20), DateTime(2027, 5, 10)),
-          ["2027-04-30"]);
+          ["2027-05-01"]);
     });
 
     test("day 31 is clamped to short months", () {
       const Bill last = Bill(id: "a", name: "A", pence: 1, day: 31);
       expect(dues(last, DateTime(2027, 2, 1), DateTime(2027, 4, 1)),
-          ["2027-02-26", "2027-03-31"]);
+          ["2027-02-28", "2027-03-31"]);
+    });
+
+    test("start, end and one-off dates limit when it's due", () {
+      final Bill b = Bill(
+          id: "a",
+          name: "A",
+          pence: 1,
+          day: 10,
+          start: DateTime(2027, 2, 10),
+          end: DateTime(2027, 4, 9));
+      expect(dues(b, DateTime(2027), DateTime(2028)),
+          ["2027-02-10", "2027-03-10"]);
+      final Bill once = Bill(
+          id: "o",
+          name: "O",
+          pence: 1,
+          schedule: BillSchedule.once,
+          anchor: DateTime(2027, 2, 14));
+      expect(dues(once, DateTime(2027), DateTime(2028)), ["2027-02-14"]);
+      expect(dues(once, DateTime(2027, 2, 15), DateTime(2028)), isEmpty);
     });
 
     test("weekly and 4-weekly, from a past or future anchor", () {
@@ -93,8 +113,7 @@ void main() {
 
     test("due before payday is held; after payday is not", () {
       expect(plan([rent], []).unpaidPence, 50000);
-      const Bill later = Bill(id: "l", name: "Later", pence: 900, day: 27);
-      // 27 Feb is a Saturday: due Fri 26 Feb, which is payday itself.
+      const Bill later = Bill(id: "l", name: "Later", pence: 900, day: 26);
       expect(plan([later], []).unpaid, isEmpty);
     });
 
@@ -122,12 +141,92 @@ void main() {
       expect(plan([rent, twin], [a, b], DateTime(2027, 2, 11)).unpaidPence, 0);
     });
 
-    test("late bills: held 3 days if recognisable, else assumed paid", () {
-      const Bill blind = Bill(id: "b", name: "Blind", pence: 1000, day: 10);
-      expect(plan([rent, blind], [], DateTime(2027, 2, 10)).unpaidPence, 51000);
-      expect(plan([rent, blind], [], DateTime(2027, 2, 11)).unpaidPence, 50000);
-      expect(plan([rent, blind], [], DateTime(2027, 2, 13)).unpaidPence, 50000);
-      expect(plan([rent, blind], [], DateTime(2027, 2, 14)).unpaidPence, 0);
+    // Regression: due Easter Sunday, moved to Thu 25 Mar, dropped on Mon 29
+    // Mar and never ticked off when it left on Tue 30 Mar.
+    test("rent due over Easter stays held until it leaves", () {
+      const Bill easter = Bill(
+          id: "e", name: "Rent", pence: 90000, day: 28, keyword: "lettings");
+      final DateRange cycle =
+          DateRange(DateTime(2027, 3, 15), DateTime(2027, 4, 15));
+      BillPlan on(int day, [List<KerbTxn> txns = const []]) =>
+          BillPlan([easter], txns, cycle, DateTime(2027, 3, day, 12));
+      for (final int day in [16, 28, 29, 30, 31]) {
+        expect(on(day).unpaidPence, 90000, reason: "$day Mar");
+      }
+      expect(on(30).unpaid.single.lateOn(DateTime(2027, 3, 30)), isFalse);
+      expect(on(31).unpaid.single.lateOn(DateTime(2027, 3, 31)), isTrue);
+      final BillPlan paid =
+          on(30, [out(DateTime(2027, 3, 30), 900, "Fake Lettings")]);
+      expect(paid.dues.single.paid, isTrue);
+      expect(paid.unpaidPence, 0);
+      expect(paid.cyclePence, 90000);
+    });
+
+    test("a late bill stays held into the next pay period until settled", () {
+      final Bill tracked = rent.copyWith(added: DateTime(2027, 1, 29));
+      final DateRange next =
+          DateRange(DateTime(2027, 2, 26), DateTime(2027, 3, 25));
+      final DateTime day = DateTime(2027, 3, 2, 12);
+      final KerbTxn coffee = out(DateTime(2027, 1, 30), 3, "Fake Cafe");
+      BillPlan on(Bill b, [KerbTxn? t]) =>
+          BillPlan([b], [coffee, if (t != null) t], next, day);
+      List<String> unpaid(BillPlan p) =>
+          p.unpaid.map((d) => isoDate(d.due)).toList();
+      expect(unpaid(on(tracked)), ["2027-02-10", "2027-03-10"]);
+      expect(on(tracked).cyclePence, 100000);
+      // Paid late in the old period: no longer this pay's problem.
+      final BillPlan before =
+          on(tracked, out(DateTime(2027, 2, 20), 500, "Landlord"));
+      expect(unpaid(before), ["2027-03-10"]);
+      expect(before.cyclePence, 50000);
+      // Paid late in this period: comes out of this pay.
+      final BillPlan now =
+          on(tracked, out(DateTime(2027, 3, 1), 500, "Landlord"));
+      expect(unpaid(now), ["2027-03-10"]);
+      expect(now.cyclePence, 100000);
+      expect(unpaid(on(tracked.copyWith(dismissed: {"2027-02-10"}))),
+          ["2027-03-10"]);
+      // Without history from back then, Kerb can't say it wasn't paid.
+      expect(unpaid(BillPlan([tracked], [], next, day)), ["2027-03-10"]);
+      expect(BillPlan.historyFrom([tracked], next.start),
+          DateTime(2027, 1, 19));
+    });
+
+    test("a bill listed after its due date isn't chased for it", () {
+      final Bill added = rent.copyWith(added: DateTime(2027, 2, 15));
+      expect(plan([added], [], DateTime(2027, 2, 16)).unpaid, isEmpty);
+    });
+
+    test("no payee: paid by name or exact amount, else held", () {
+      const Bill blind = Bill(id: "b", name: "Gym", pence: 1000, day: 10);
+      final DateTime later = DateTime(2027, 2, 20);
+      int held(List<KerbTxn> txns) => plan([blind], txns, later).unpaidPence;
+      expect(held([]), 1000);
+      expect(held([out(DateTime(2027, 2, 16), 10.5, "Fake Gym")]), 0);
+      expect(held([out(DateTime(2027, 2, 12), 10, "Someone")]), 0);
+      expect(held([out(DateTime(2027, 2, 14), 10, "Someone")]), 1000);
+      expect(held([out(DateTime(2027, 2, 10), 10.5, "Someone")]), 1000);
+      final BillPlan marked =
+          plan([blind.copyWith(dismissed: {"2027-02-10"})], [], later);
+      expect(marked.unpaid, isEmpty);
+    });
+
+    test("moving home: both rents and the deposit are held, then drop out", () {
+      final List<Bill> bills = [
+        Bill(id: "old", name: "Old rent", pence: 60000, day: 1,
+            keyword: "oldlet", end: DateTime(2027, 2, 1)),
+        Bill(id: "new", name: "New rent", pence: 70000, day: 15,
+            keyword: "newlet", start: DateTime(2027, 2, 15)),
+        Bill(id: "dep", name: "Deposit", pence: 80000,
+            schedule: BillSchedule.once, anchor: DateTime(2027, 2, 8)),
+      ];
+      final DateTime payday = DateTime(2027, 1, 28, 12);
+      expect(plan(bills, [], payday).unpaidPence, 210000);
+      final DateRange next =
+          DateRange(DateTime(2027, 2, 26), DateTime(2027, 3, 25));
+      final BillPlan after = BillPlan(bills, const [], next, next.start);
+      expect(after.unpaid.map((d) => d.bill.id), ["new"]);
+      expect(after.unpaidPence, 70000);
     });
 
     test("shortfall names the first bill not covered", () {
@@ -233,6 +332,21 @@ void main() {
     final List<Bill> back = await bills.load();
     expect(back.map((b) => b.name), ["New rent", "Weekly"]);
     expect(back.last.anchor, DateTime(2027, 2, 5));
+    // Bills from before Kerb noted when they were listed.
+    expect(back.map((b) => b.added), [null, null]);
+    expect((await bills.loadTracked(DateTime(2027, 1, 28))).first.added,
+        DateTime(2027, 1, 28));
+    expect((await bills.loadTracked(DateTime(2027, 2, 26))).first.added,
+        DateTime(2027, 1, 28));
+    await bills.markPaid("w", DateTime(2027, 2, 5));
+    expect((await bills.load()).last.dismissed, {"2027-02-05"});
+    final Bill dated = Bill(
+        id: "d",
+        name: "Dated",
+        pence: 1,
+        start: DateTime(2027, 2, 1),
+        end: DateTime(2027, 6, 1));
+    expect(Bill.fromJson(dated.toJson())!.toJson(), dated.toJson());
     await bills.remove("r");
     expect((await bills.load()).single.id, "w");
     await store.setJson(BillsStore.key, {
@@ -287,5 +401,55 @@ void main() {
     await tester.tap(find.text("Delete"));
     await tester.pumpAndSettle();
     expect(await BillsStore(store).load(), isEmpty);
+  });
+
+  testWidgets("a one-off cost, and marking a late bill paid", (tester) async {
+    final InMemoryKerbStore store = InMemoryKerbStore();
+    await BillsStore(store).put(rent);
+    final BillPlan plan =
+        BillPlan([rent], const [], period, DateTime(2027, 2, 16));
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: SingleChildScrollView(
+                child: BillsBody(store: store, plan: plan)))));
+    await tester.pumpAndSettle();
+    expect(find.text("Due Wed 10 Feb, not seen leaving yet"), findsOneWidget);
+    await tester.tap(find.text("Mark paid"));
+    await tester.pumpAndSettle();
+    expect(find.text("Mark paid"), findsNothing);
+    expect((await BillsStore(store).load()).single.dismissed, {"2027-02-10"});
+
+    // Editing keeps the mark, and can end the bill.
+    await tester.tap(find.text("Rent"));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey("billEnd")));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text("OK"));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text("Save"));
+    await tester.pumpAndSettle();
+    final Bill ended = (await BillsStore(store).load()).single;
+    expect(ended.end, dateOnly(DateTime.now()));
+    expect(ended.dismissed, {"2027-02-10"});
+
+    await tester.tap(find.byKey(const ValueKey("kerbAddBill")));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey("billName")), "Deposit");
+    await tester.enterText(find.byKey(const ValueKey("billAmount")), "800");
+    await tester.tap(find.byKey(const ValueKey("billSchedule")));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text("Once").last);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey("billEnd")), findsNothing);
+    await tester.tap(find.byKey(const ValueKey("billAnchor")));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text("OK"));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text("Save"));
+    await tester.pumpAndSettle();
+    final Bill deposit = (await BillsStore(store).load()).last;
+    expect(deposit.schedule, BillSchedule.once);
+    expect(deposit.anchor, dateOnly(DateTime.now()));
+    expect(deposit.added, dateOnly(DateTime.now()));
   });
 }

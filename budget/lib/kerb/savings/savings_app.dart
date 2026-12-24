@@ -109,10 +109,13 @@ class SavingsMonitor extends ChangeNotifier {
     BillPlan? plan;
     Shortfall? short;
     if (settings != null && settings.isConfigured) {
-      final txns = await const DbKerbSources()
-          .getRange(budgetFetchRange(settings, now));
+      final range = budgetFetchRange(settings, now);
+      final listed =
+          await BillsStore(store).loadTracked(currentPayPeriod(settings, now).start);
+      final txns = await const DbKerbSources().getRange(range.union(
+          DateRange(BillPlan.historyFrom(listed, range.start), range.end)));
       final period = budgetPayPeriod(settings, txns, now);
-      plan = BillPlan(await BillsStore(store).load(), txns, period, now);
+      plan = BillPlan(listed, txns, period, now);
       next = Forecast(settings, await CapsStore().loadCaps(), config.food,
           rows, rules, now, await store.getJson(choicesKey) ?? {},
           payPeriod: period, listedUnpaid: plan.unpaidPence);

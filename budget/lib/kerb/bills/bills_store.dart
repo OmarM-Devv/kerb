@@ -2,6 +2,7 @@
 
 import 'package:budget/kerb/bills/bills.dart';
 import 'package:budget/kerb/kerb_store.dart';
+import 'package:budget/kerb/payday/dates.dart';
 import 'package:budget/kerb/payday/payday_store.dart';
 
 class BillsStore {
@@ -18,10 +19,24 @@ class BillsStore {
     return list.map(Bill.fromJson).whereType<Bill>().toList();
   }
 
+  /// Like [load], but bills saved before Kerb noted when they were listed are
+  /// chased from [periodStart] on.
+  Future<List<Bill>> loadTracked(DateTime periodStart) async {
+    final List<Bill> bills = await load();
+    if (bills.every((b) => b.added != null)) return bills;
+    final List<Bill> tracked = [
+      for (final Bill b in bills) b.copyWith(added: b.added ?? periodStart)
+    ];
+    await _write(tracked);
+    return tracked;
+  }
+
+  Future<void> _write(List<Bill> bills) => store.setJson(key, {
+        "bills": [for (final Bill b in bills) b.toJson()]
+      });
+
   Future<void> _save(List<Bill> bills) async {
-    await store.setJson(key, {
-      "bills": [for (final Bill b in bills) b.toJson()]
-    });
+    await _write(bills);
     kerbBudgetSettingsChanged.value++;
   }
 
@@ -32,6 +47,12 @@ class BillsStore {
     i < 0 ? bills.add(bill) : bills[i] = bill;
     await _save(bills);
   }
+
+  /// Stops chasing one due date.
+  Future<void> markPaid(String id, DateTime due) async => _save([
+        for (final Bill b in await load())
+          b.id == id ? b.copyWith(dismissed: {...b.dismissed, isoDate(due)}) : b
+      ]);
 
   Future<void> remove(String id) async =>
       _save((await load())..removeWhere((b) => b.id == id));
