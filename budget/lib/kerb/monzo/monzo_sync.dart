@@ -48,6 +48,7 @@ import 'package:budget/kerb/monzo/monzo_state.dart';
 import 'package:budget/kerb/monzo/payment_match.dart';
 import 'package:budget/kerb/monzo/secret_store.dart';
 import 'package:budget/kerb/monzo/sync_review.dart';
+import 'package:budget/kerb/savings/saved_moves.dart';
 import 'package:budget/kerb/payday/money.dart';
 import 'package:budget/kerb/shortcuts/apple_pay_card.dart';
 import 'package:budget/kerb/shortcuts/tap_log.dart';
@@ -235,6 +236,7 @@ class MonzoSync {
     // Pending transactions older than the overlap can still settle at a
     // different amount (hotels, fuel): re-read a few individually.
     await _recheckPending(ctx, since ?? floor, floor);
+    await _noteSavedMoves(ctx, since);
 
     if (wantFull) {
       state.fullHistoryDone = true;
@@ -266,6 +268,47 @@ class MonzoSync {
       await _processPage(rows.skip(i).take(100).toList(),ctx);
     }
     return result;
+  }
+
+  /// Remembers what he moved to pots or his own other accounts, which safe to
+  /// spend needs to know: planned savings are held back until they've moved.
+  Future<void> _noteSavedMoves(_Context ctx, DateTime? since) async {
+    final SavedMoves moves = await SavedMoves.load(store);
+    void note(MonzoTransaction t) {
+      if (t.isDeclined) {
+        moves.remove(t.id);
+      } else if (isPotMove(t)) {
+        moves.add(t.id, -t.amountPence, t.created);
+      }
+    }
+
+    ctx.potMoves.forEach(note);
+    // The first time, also read the ones from before Kerb noted them.
+    final DateTime from = ctx.now.subtract(SavedMoves.kept);
+    if (!moves.complete) {
+      try {
+        if (since != null && since.isAfter(from)) {
+          await api.forEachTransactionPage(ctx.accountId,
+              since: from, onPage: (page) async => page.forEach(note));
+        }
+        moves.complete = true;
+      } on Exception {
+        // Try again next time; until then planned savings stay held back.
+      }
+    }
+    String? own;
+    for (final MapEntry<String, MonzoImportRecord> e
+        in (await MonzoImportMap.load(store)).records.entries) {
+      final MonzoImportRecord r = e.value;
+      moves.remove(e.key);
+      if (r.created.isBefore(from) ||
+          r.deleted ||
+          !ctx.ownExternal.matches(r.merchant,
+              isTransfer: r.sourceCategory == "transfers")) continue;
+      own ??= await ledger.ensureOwnTransferCategory();
+      if (r.categoryPk == own) moves.add(e.key, -r.pence, r.created);
+    }
+    await moves.save(store, ctx.now);
   }
 
   Future<void> _recheckPending(
@@ -749,6 +792,7 @@ class MonzoSync {
       return;
     }
     if (t.isDeclined || isInternalMove(t, ctx.ownAccounts, ctx.ownUserId)) {
+      if (isPotMove(t)) ctx.potMoves.add(t);
       r.skipped++;
       return;
     }
@@ -866,16 +910,18 @@ class MonzoSync {
     });
   }
 
+  /// Into or out of a pot, round-ups included.
+  static bool isPotMove(MonzoTransaction t) =>
+      t.metadata.containsKey("pot_id") ||
+      t.metadata.containsKey("pot_account_id") ||
+      t.scheme == "uk_retail_pot" ||
+      t.description.startsWith("pot_") ||
+      t.category == "savings";
+
   /// Pot transfers, round-ups and moves between his own accounts.
   static bool isInternalMove(
       MonzoTransaction t, Set<String> ownAccounts, String? ownUserId) {
-    if (t.metadata.containsKey("pot_id") ||
-        t.metadata.containsKey("pot_account_id")) {
-      return true;
-    }
-    if (t.scheme == "uk_retail_pot") return true;
-    if (t.description.startsWith("pot_")) return true;
-    if (t.category == "savings") return true;
+    if (isPotMove(t)) return true;
     final String? cpAccount = t.counterpartyAccountId;
     if (cpAccount != null && ownAccounts.contains(cpAccount)) return true;
     final String? cpUser = t.counterpartyUserId;
@@ -1026,6 +1072,8 @@ class _Context {
   final MonzoCards cards;
 
   final DateTime now;
+
+  final List<MonzoTransaction> potMoves = [];
 
   /// See _unexplainedDeletion.
   final DateTime? deletedUntil;

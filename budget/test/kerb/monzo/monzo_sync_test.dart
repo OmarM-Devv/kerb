@@ -4,6 +4,8 @@ import 'package:budget/kerb/monzo/monzo_ledger.dart';
 import 'package:budget/kerb/monzo/monzo_state.dart';
 import 'package:budget/kerb/monzo/monzo_sync.dart';
 import 'package:budget/kerb/monzo/sync_review.dart';
+import 'package:budget/kerb/monzo/own_accounts.dart';
+import 'package:budget/kerb/savings/saved_moves.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_monzo.dart';
@@ -120,6 +122,44 @@ void main() {
     expect(r.partial, isTrue);
     expect(r.inserted, 1);
     expect((await map()).records.keys, ['tx_recent']);
+  });
+
+  test('notes money moved to pots and his own accounts, once each', () async {
+    final DateTime pay = now.subtract(const Duration(days: 20));
+    void pot(String id, int daysAgo, int pence, {String? decline}) =>
+        rig.fake.addTx(fakeTx(id, now.subtract(Duration(days: daysAgo)), pence,
+            scheme: 'uk_retail_pot',
+            description: 'pot_FAKE1',
+            declineReason: decline));
+    Future<int> moved() async =>
+        (await SavedMoves.load(rig.store)).between(pay, now);
+
+    await approve();
+    pot('tx_before', 30, -9000);
+    pot('tx_in', 10, -5000);
+    await rig.sync.run();
+    expect(await moved(), 5000);
+
+    // As after an upgrade: nothing noted yet, and the sync itself only looks
+    // back three days, so Kerb reads the earlier ones once.
+    await rig.store.setString(SavedMoves.key, null);
+    pot('tx_back', 2, 1000);
+    pot('tx_no', 1, -7000, decline: 'INSUFFICIENT_FUNDS');
+    rig.fake.addTx(fakeTx('tx_shop', now.subtract(const Duration(days: 1)),
+        -300, merchant: 'Fake Shop'));
+    await rig.sync.run();
+    expect(await moved(), 4000);
+    rig.fake.requests.clear();
+    await rig.sync.run();
+    expect(rig.fake.requestsTo('/transactions'), hasLength(1));
+    expect(await moved(), 4000);
+
+    // His own account at another bank counts too.
+    await OwnAccounts.savePayees(rig.store, ['Fake Bank']);
+    rig.fake.addTx(fakeTx('tx_own', now.subtract(const Duration(hours: 5)),
+        -2000, category: 'transfers', counterparty: {'name': 'Fake Bank'}));
+    await rig.sync.run();
+    expect(await moved(), 6000);
   });
 
   test('skips declines, pot transfers and moves between own accounts',
