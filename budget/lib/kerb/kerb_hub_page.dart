@@ -20,6 +20,7 @@ import 'package:budget/kerb/kerb_store.dart';
 import 'package:budget/kerb/monzo/monzo_app.dart';
 import 'package:budget/kerb/monzo/monzo_service.dart';
 import 'package:budget/kerb/monzo/monzo_settings_page.dart';
+import 'package:budget/kerb/monzo/sync_review.dart';
 import 'package:budget/kerb/payday/payday_settings_page.dart';
 import 'package:budget/kerb/review/data.dart';
 import 'package:budget/kerb/review/review_page.dart';
@@ -49,9 +50,8 @@ Future<void> updateSeedOnce(KerbStore store, Object? saved,
   await store.setString(_seedStepKey, 'done');
 }
 
-/// Payments the bank sync wants a second look at. Nothing counts them yet, so
-/// the row stays hidden: point this at the sync's own count to turn it on.
-final ValueListenable<int> paymentsToCheck = ValueNotifier<int>(0);
+/// Payments the bank sync wants a second look at. The row hides at zero.
+final ValueListenable<int> paymentsToCheck = syncReviewsWaiting;
 
 /// One question per app open, so this lives as long as the app does.
 final AskSession _ask = AskSession(glance.choose);
