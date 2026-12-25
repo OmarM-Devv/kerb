@@ -8,11 +8,19 @@ import 'package:flutter/material.dart';
 String _money(int pence) => formatGbpCompact(pence / 100);
 
 class BillsCard extends StatelessWidget {
-  const BillsCard({super.key, required this.plan, this.shortfall, this.onTap});
+  const BillsCard(
+      {super.key,
+      required this.plan,
+      this.shortfall,
+      this.missing = 0,
+      this.onTap});
 
   /// Null until payday is set up.
   final BillPlan? plan;
   final Shortfall? shortfall;
+
+  /// Monthly payments Kerb expected itself and hasn't seen.
+  final int missing;
   final VoidCallback? onTap;
 
   static const int _shown = 4;
@@ -53,7 +61,7 @@ class BillsCard extends StatelessWidget {
                 ),
                 Text(
                   "Not enough for ${short.first.bill.name} "
-                  "(${_money(short.first.bill.pence)}) "
+                  "(${_money(short.first.pence)}) "
                   "on ${formatShortDate(short.first.due)}",
                   style: text.bodyMedium?.copyWith(color: scheme.error),
                 ),
@@ -70,6 +78,19 @@ class BillsCard extends StatelessWidget {
                         "${formatShortDate(p.payday)}"
                     : "${_money(p.unpaidPence)} still to leave before "
                         "${formatShortDate(p.payday)}"),
+              ],
+              if (p != null && p.toCheck.length + missing > 0) ...[
+                const SizedBox(height: 4),
+                Text(
+                  p.toCheck.length + missing == 1
+                      ? "Tap to check 1 bill. It’s held back until you do."
+                      : "Tap to check ${p.toCheck.length + missing} bills. "
+                          "They’re held back until you do.",
+                  key: const ValueKey("kerbBillsToCheck"),
+                  style: text.bodyMedium?.copyWith(fontWeight: FontWeight.bold),
+                ),
+              ],
+              if (rows.isNotEmpty) ...[
                 const SizedBox(height: 4),
                 for (final BillDue d in rows.take(_shown)) _row(context, d),
                 if (rows.length > _shown)
@@ -95,12 +116,14 @@ class BillsCard extends StatelessWidget {
         Text(
             d.settled
                 ? "Paid"
-                : d.lateOn(plan!.today)
+                : d.maybe != null
+                    ? "Is it paid?"
+                    : d.lateOn(plan!.today)
                     ? "Late · ${formatShortDate(d.due)}"
                     : formatShortDate(d.due),
             style: Theme.of(context).textTheme.bodySmall),
         const SizedBox(width: 12),
-        Text(_money(d.bill.pence)),
+        Text(_money(d.pence)),
       ]),
     );
   }

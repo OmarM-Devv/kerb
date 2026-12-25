@@ -186,10 +186,13 @@ void main() {
       expect(now.cyclePence, 100000);
       expect(unpaid(on(tracked.copyWith(dismissed: {"2027-02-10"}))),
           ["2027-03-10"]);
-      // Without history from back then, Kerb can't say it wasn't paid.
-      expect(unpaid(BillPlan([tracked], [], next, day)), ["2027-03-10"]);
+      // Last month's is chased even without history. Older ones aren't: Kerb
+      // can't say they weren't paid.
+      final Bill older = rent.copyWith(added: DateTime(2026, 6, 1));
+      expect(unpaid(BillPlan([older], [], next, day)),
+          ["2027-02-10", "2027-03-10"]);
       expect(BillPlan.historyFrom([tracked], next.start),
-          DateTime(2027, 1, 19));
+          DateTime(2027, 1, 1));
     });
 
     test("a bill listed after its due date isn't chased for it", () {
@@ -197,15 +200,24 @@ void main() {
       expect(plan([added], [], DateTime(2027, 2, 16)).unpaid, isEmpty);
     });
 
-    test("no payee: paid by name or exact amount, else held", () {
+    test("no payee: only the bill's name ticks it off, else Kerb asks", () {
       const Bill blind = Bill(id: "b", name: "Gym", pence: 1000, day: 10);
       final DateTime later = DateTime(2027, 2, 20);
       int held(List<KerbTxn> txns) => plan([blind], txns, later).unpaidPence;
       expect(held([]), 1000);
       expect(held([out(DateTime(2027, 2, 16), 10.5, "Fake Gym")]), 0);
-      expect(held([out(DateTime(2027, 2, 12), 10, "Someone")]), 0);
-      expect(held([out(DateTime(2027, 2, 14), 10, "Someone")]), 1000);
-      expect(held([out(DateTime(2027, 2, 10), 10.5, "Someone")]), 1000);
+      for (final (int day, double amount, bool asks) in [
+        (12, 10, true),
+        (10, 10.5, true),
+        (16, 10, true),
+        (10, 14, false),
+        (3, 10, false),
+      ]) {
+        final BillPlan p =
+            plan([blind], [out(DateTime(2027, 2, day), amount, "Someone")], later);
+        expect(p.unpaidPence, 1000);
+        expect(p.toCheck, hasLength(asks ? 1 : 0), reason: "$day $amount");
+      }
       final BillPlan marked =
           plan([blind.copyWith(dismissed: {"2027-02-10"})], [], later);
       expect(marked.unpaid, isEmpty);
@@ -217,14 +229,18 @@ void main() {
             keyword: "oldlet", end: DateTime(2027, 2, 1)),
         Bill(id: "new", name: "New rent", pence: 70000, day: 15,
             keyword: "newlet", start: DateTime(2027, 2, 15)),
-        Bill(id: "dep", name: "Deposit", pence: 80000,
+        Bill(id: "dep", name: "Deposit", pence: 80000, keyword: "newlet",
             schedule: BillSchedule.once, anchor: DateTime(2027, 2, 8)),
       ];
       final DateTime payday = DateTime(2027, 1, 28, 12);
       expect(plan(bills, [], payday).unpaidPence, 210000);
       final DateRange next =
           DateRange(DateTime(2027, 2, 26), DateTime(2027, 3, 25));
-      final BillPlan after = BillPlan(bills, const [], next, next.start);
+      final BillPlan after = BillPlan(bills, [
+        out(DateTime(2027, 2, 1), 600, "Fake Oldlet"),
+        out(DateTime(2027, 2, 8), 800, "Fake Newlet"),
+        out(DateTime(2027, 2, 15), 700, "Fake Newlet"),
+      ], next, next.start);
       expect(after.unpaid.map((d) => d.bill.id), ["new"]);
       expect(after.unpaidPence, 70000);
     });
@@ -288,14 +304,17 @@ void main() {
       expect(held([rise]), 9000);
     });
 
-    // Regression: old rent stayed reserved for 45 days after the last
-    // payment, then for the rest of that pay cycle as an ordinary bill.
-    test("rent stops being held once it stops or reaches its last date", () {
+    // Regression: after moving out, old rent stayed held with nothing he could
+    // do. Kerb can't tell late from stopped, so it holds it until he says.
+    test("old rent is released by its last date or by saying it stopped", () {
       Entry old(int month) =>
           Entry(DateTime(2027, month, 1), "Fake Oldlet", "Bills", -70000,
               source: "bills");
-      int held(List<Entry> rows, DateTime at, {DateTime? end}) => Forecast(
+      int held(List<Entry> rows, DateTime at,
+              {DateTime? end, Map<String, dynamic> stopped = const {}}) =>
+          Forecast(
           settings, const [], 0, rows, FoodRules({}), at, {},
+          stopped: stopped,
           listed: BillPlan([
             if (end != null)
               Bill(id: "o", name: "Rent", pence: 70000, day: 1,
@@ -303,8 +322,18 @@ void main() {
           ], const [], currentPayPeriod(settings, at), at)).billsHeld;
       final List<Entry> regular = [old(-1), old(0), old(1)];
       expect(held(regular, DateTime(2027, 2, 5, 12)), 70000);
-      expect(held(regular, DateTime(2027, 2, 6, 12)), 0);
-      expect(held([old(1)], DateTime(2027, 2, 6, 12)), 0);
+      expect(held(regular, DateTime(2027, 2, 6, 12)), 70000);
+      expect(held([old(1)], DateTime(2027, 2, 6, 12)), 70000);
+      const Map<String, dynamic> stopped = {"fake oldlet": "2027-02-06"};
+      expect(held(regular, DateTime(2027, 2, 6, 12), stopped: stopped), 0);
+      expect(held([old(1)], DateTime(2027, 2, 6, 12), stopped: stopped), 0);
+      // Paying them again later starts it again.
+      expect(
+          held([...regular, old(3)], DateTime(2027, 3, 26, 12),
+              stopped: stopped),
+          70000);
+      // One that ended long before Kerb looked is not brought back.
+      expect(held(regular, DateTime(2027, 3, 2, 12)), 0);
       expect(
           held(regular, DateTime(2027, 1, 28, 12), end: DateTime(2027, 1, 31)),
           0);
@@ -478,7 +507,7 @@ void main() {
         DateTime(2027, 1, 28));
     expect((await bills.loadTracked(DateTime(2027, 2, 26))).first.added,
         DateTime(2027, 1, 28));
-    await bills.markPaid("w", DateTime(2027, 2, 5));
+    await bills.markPaid("w", [DateTime(2027, 2, 5)]);
     expect((await bills.load()).last.dismissed, {"2027-02-05"});
     final Bill dated = Bill(
         id: "d",
@@ -591,5 +620,57 @@ void main() {
     expect(deposit.schedule, BillSchedule.once);
     expect(deposit.anchor, dateOnly(DateTime.now()));
     expect(deposit.added, dateOnly(DateTime.now()));
+  });
+
+  testWidgets("one tap answers a question or says a payment has stopped",
+      (tester) async {
+    final InMemoryKerbStore store = InMemoryKerbStore();
+    const Bill mum = Bill(id: "m", name: "Mum", pence: 5000, day: 1);
+    await BillsStore(store).put(mum);
+    final List<KerbTxn> txns = [out(DateTime(2027, 2, 1), 50, "A Person")];
+    final BillPlan plan = BillPlan([mum], txns, period, now);
+    final Forecast f = Forecast(
+        settings, const [], 0,
+        [
+          for (final int m in [11, 12])
+            Entry(DateTime(2026, m, 1), "Fake Energy", "Bills", -6000,
+                source: "bills")
+        ],
+        FoodRules({}), DateTime(2027, 1, 10), {},
+        payPeriod: DateRange(DateTime(2026, 12, 24), DateTime(2027, 1, 28)));
+    final List<String> stopped = [];
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: SingleChildScrollView(
+                child: Column(children: [
+      BillsCard(plan: plan, missing: f.late.length),
+      BillsBody(
+          store: store,
+          plan: plan,
+          missing: f.late,
+          onStopped: (s) async => stopped.add(s.key)),
+    ])))));
+    await tester.pumpAndSettle();
+    expect(
+        find.text("Tap to check 2 bills. They’re held back until you do."),
+        findsOneWidget);
+    expect(find.text("Was this your Mum?"), findsOneWidget);
+    expect(
+        find.text("£50 to A Person on Mon 1 Feb. Due Mon 1 Feb, £50."),
+        findsOneWidget);
+    await tester.tap(find.text("Yes"));
+    await tester.pumpAndSettle();
+    expect(find.text("Was this your Mum?"), findsNothing);
+    final Bill known = (await BillsStore(store).load()).single;
+    expect(known.keyword, "A Person");
+    expect(BillPlan([known.copyWith(dismissed: {})], txns, period, now).unpaid,
+        isEmpty);
+
+    expect(f.late.single.name, "Fake Energy");
+    await tester.ensureVisible(find.text("Stopped"));
+    await tester.tap(find.text("Stopped"));
+    await tester.pumpAndSettle();
+    expect(stopped, ["fake energy"]);
+    expect(find.text("Stopped"), findsNothing);
   });
 }

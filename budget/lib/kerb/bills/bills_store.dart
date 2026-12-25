@@ -20,12 +20,13 @@ class BillsStore {
   }
 
   /// Like [load], but bills saved before Kerb noted when they were listed are
-  /// chased from [periodStart] on.
-  Future<List<Bill>> loadTracked(DateTime periodStart) async {
+  /// chased from [today] on: older builds stopped asking about earlier ones,
+  /// so they start as paid.
+  Future<List<Bill>> loadTracked(DateTime today) async {
     final List<Bill> bills = await load();
     if (bills.every((b) => b.added != null)) return bills;
     final List<Bill> tracked = [
-      for (final Bill b in bills) b.copyWith(added: b.added ?? periodStart)
+      for (final Bill b in bills) b.copyWith(added: b.added ?? dateOnly(today))
     ];
     await _write(tracked);
     return tracked;
@@ -48,10 +49,17 @@ class BillsStore {
     await _save(bills);
   }
 
-  /// Stops chasing one due date.
-  Future<void> markPaid(String id, DateTime due) async => _save([
+  /// Stops chasing these due dates. When he says a payment to [payee] was this
+  /// bill, Kerb looks for that payee from now on.
+  Future<void> markPaid(String id, Iterable<DateTime> dues,
+          {String? payee}) async =>
+      _save([
         for (final Bill b in await load())
-          b.id == id ? b.copyWith(dismissed: {...b.dismissed, isoDate(due)}) : b
+          b.id == id
+              ? b.copyWith(
+                  dismissed: {...b.dismissed, ...dues.map(isoDate)},
+                  keyword: payee)
+              : b
       ]);
 
   Future<void> remove(String id) async =>

@@ -113,41 +113,66 @@ class CycleReport {
   late final List<Merchant> leaks;
 }
 
-/// A payment Kerb expects every month, worked out from past ones.
-class _Monthly {
-  _Monthly(this.pence, this.day);
+/// A payment Kerb worked out from past ones, not listed by him.
+class SpottedBill {
+  SpottedBill(this.key, this.name, this.pence, this.day,
+      {this.regular = false});
 
-  /// Weekends move a charge by a day or two, so use its most common day.
-  factory _Monthly.from(List<Entry> run) {
-    final days = <int, int>{};
-    for (final e in run) {
-      days.update(e.when.day, (n) => n + 1, ifAbsent: () => 1);
-    }
-    final day = days.keys.reduce((a, b) => days[b]! > days[a]! ? b : a);
-    return _Monthly(run.first.spent, day);
-  }
-  final int pence, day;
+  final String key, name;
+  final int pence;
+
+  /// Day of the month.
+  final int day;
+
+  /// Paid every month, so if it's missed Kerb keeps holding it.
+  final bool regular;
+
+  /// Still to pay this cycle, in pence, late ones included.
+  int unpaid = 0;
+
+  /// When it was expected, if that has passed and it wasn't seen.
+  DateTime? late;
+
+  List<DateTime> dates(DateRange range) => range.lengthInDays <= 0
+      ? const []
+      : occurrences(Bill(id: '', name: '', pence: pence, day: day), range);
 
   /// Usually once, but a long cycle (early December pay) can hold two.
-  int inCycle(DateRange cycle) =>
-      pence *
-      math.max(
-          1,
-          occurrences(Bill(id: '', name: '', pence: pence, day: day), cycle)
-              .length);
+  int inCycle(DateRange cycle) => math.max(1, dates(cycle).length);
 }
 
-int _due(List<_Monthly> charges, DateRange cycle) =>
-    charges.fold(0, (n, c) => n + c.inCycle(cycle));
+/// Weekends move a charge by a day or two, so use its most common day.
+int _usualDay(List<Entry> run) {
+  final days = <int, int>{};
+  for (final e in run) {
+    days.update(e.when.day, (n) => n + 1, ifAbsent: () => 1);
+  }
+  return days.keys.reduce((a, b) => days[b]! > days[a]! ? b : a);
+}
+
+/// Two bills to one payee a month apart, before there are the three that
+/// [Merchant.subscription] needs. Latest first.
+List<Entry> _pairOfBills(Merchant m) {
+  final bills = m.visits.where((e) => e.bill).toList()
+    ..sort((a, b) => b.when.compareTo(a.when));
+  if (m.key.isEmpty || bills.length != 2) return [];
+  final gap = daysBetween(bills[1].when, bills[0].when);
+  final near =
+      (bills[0].spent - bills[1].spent).abs() * 10 <= bills[0].spent;
+  return gap >= 25 && gap <= Forecast.monthlyGap && near ? bills : [];
+}
 
 /// Estimate once from live history, then apply to each upcoming cycle.
 /// Payments that belong to a bill he listed are left out: the listed bill
-/// counts instead. The "still need this" answer isn't evidence that a payment
-/// stopped, but [monthlyGap] days without one is.
+/// counts instead. A monthly payment that doesn't come stays held back until
+/// it does or he says it has stopped.
 class Forecast {
   Forecast(this.settings, this.caps, this.weekly, List<Entry> data,
       FoodRules rules, DateTime now, Map<String, dynamic> choices,
-      {DateRange? payPeriod, this.listed})
+      {DateRange? payPeriod,
+      this.listed,
+      Set<String> stillExpected = const {},
+      Map<String, dynamic> stopped = const {}})
       : period = payPeriod ?? currentPayPeriod(settings, now) {
     // The scheduled payday this cycle belongs to; period.start is earlier
     // when pay landed early.
@@ -158,28 +183,56 @@ class Forecast {
     final rows = data.where((e) => !e.when.isAfter(now)).toList();
     report = CycleReport(previous, rows, rules, weekly, choices);
     final since = DateTime(now.year, now.month - 11);
-    // Counted under his listed bills, or no longer paid.
-    final elsewhere = <Entry>{};
+    // Counted under his listed bills, sent back, or no longer paid.
+    final elsewhere = <Entry>{
+      for (final i in returnedPayments([
+        for (final e in rows) (payee: e.key, pence: e.pence, day: e.when)
+      ]))
+        rows[i]
+    };
     final his = ListedPayments(listed?.bills ?? const []);
     for (final e in rows) {
-      if (his.contains(e.key, e.spent, e.when)) elsewhere.add(e);
+      final day = stopped[e.key];
+      final end = day is String ? parseIsoDate(day) : null;
+      if ((end != null && daysBetween(e.when, end) >= 0) ||
+          (!elsewhere.contains(e) && his.contains(e.key, e.spent, e.when))) {
+        elsewhere.add(e);
+      }
     }
-    bool stopped(Iterable<Entry> visits) =>
-        visits.every((e) => daysBetween(e.when, now) > monthlyGap);
     final history = rows
         .where((e) =>
             !e.when.isBefore(since) &&
             !rules.matches(e) &&
             !elsewhere.contains(e))
         .toList();
+    int age(Entry e) => daysBetween(e.when, now);
     final recurring = <Entry>{};
     for (final m in rank(history)) {
-      final run = m.subscription;
+      var run = m.subscription;
+      if (run.isEmpty) run = _pairOfBills(m);
       if (run.isEmpty) continue;
-      if (daysBetween(run.first.when, now) <= monthlyGap) {
-        _subscriptions.add(_Monthly.from(run));
+      // A shop he happens to use monthly has other visits too.
+      final regular =
+          run.every((e) => e.bill) || m.visits.length <= run.length + 1;
+      // Later ones that the run missed, because they came late or the price
+      // went up, carry it on.
+      final amount = run.first.spent;
+      final later = m.visits
+          .where((e) =>
+              e.when.isAfter(run.first.when) &&
+              (e.spent - amount).abs() * (regular ? 2 : 10) <= amount)
+          .toList()
+        ..sort((a, b) => b.when.compareTo(a.when));
+      run = [...later, ...run];
+      if (age(run.first) <= monthlyGap ||
+          (regular &&
+              (age(run.first) <= lateGap || stillExpected.contains(m.key)))) {
+        final s = SpottedBill(m.key, m.name, run.first.spent, _usualDay(run),
+            regular: regular);
+        _owed(s, run, now);
+        _monthly.add(s);
         recurring.addAll(run);
-      } else if (stopped(m.visits)) {
+      } else if (m.visits.every((e) => age(e) > monthlyGap)) {
         elsewhere.addAll(run);
       }
     }
@@ -194,17 +247,21 @@ class Forecast {
                 period.start.year, period.start.month - 1, period.start.day),
             period.start)
         : previous;
-    for (final e in billsOnly.where((e) => lastMonth.contains(e.when))) {
-      if (!stopped(billsOnly.where((o) => o.key == e.key))) {
-        _bills.add(_Monthly(e.spent, e.when.day));
+    _paidBills = spend(billsOnly.where((e) => period.contains(e.when)));
+    for (final m in rank(billsOnly.where((e) => lastMonth.contains(e.when)))) {
+      int paid = spend(billsOnly.where((e) =>
+          e.key == m.key && period.contains(e.when)));
+      final bool none = paid == 0;
+      for (final e in m.visits) {
+        final s = SpottedBill(e.key, e.name, e.spent, e.when.day);
+        final due = s.pence * s.inCycle(period);
+        s.unpaid = math.max(0, due - paid);
+        paid = math.max(0, paid - due);
+        if (none) s.late = _lateDate(s, now);
+        _once.add(s);
       }
     }
-    _paidBills = spend(billsOnly.where((e) => period.contains(e.when)));
-    final paidSubscriptions =
-        spend(recurring.where((e) => period.contains(e.when)));
-    unpaid = _billsIn(period) -
-        _paidBills +
-        math.max(0, _due(_subscriptions, period) - paidSubscriptions);
+    unpaid = [..._monthly, ..._once].fold(0, (n, s) => n + s.unpaid);
 
     // Everyday spending: average per day over up to [everydayHistory]
     // complete cycles that lie wholly inside the imported history, so a
@@ -234,8 +291,13 @@ class Forecast {
   static const int everydayHistory = 3;
 
   /// The longest gap between two monthly charges, as [Merchant.subscription]
-  /// allows. After it, a payment has stopped.
+  /// allows.
   static const int monthlyGap = 35;
+
+  /// How long after the last one Kerb first takes on a late monthly payment.
+  /// Once it has, it holds it until it's paid or he says it has stopped, so
+  /// this only keeps ones that ended long ago from coming back.
+  static const int lateGap = 45;
   int everydayCycles = 0;
   late final int _everydaySpent, _everydayDays;
 
@@ -250,8 +312,58 @@ class Forecast {
   final DateRange period;
   late final CycleReport report;
   late final bool paidEarly;
-  final _subscriptions = <_Monthly>[], _bills = <_Monthly>[];
+  final _monthly = <SpottedBill>[], _once = <SpottedBill>[];
+  final _missed = <SpottedBill, int>{};
   late final int _paidBills;
+
+  /// Payments Kerb expected from past ones and hasn't seen.
+  List<SpottedBill> get late => [
+        for (final s in [..._monthly, ..._once])
+          if (s.late != null && s.unpaid > 0) s
+      ];
+
+  /// Names of the monthly payments to keep holding if they don't come.
+  Set<String> get expected => {
+        for (final s in _monthly)
+          if (s.regular) s.key
+      };
+
+  /// What's still to pay of a monthly payment: this cycle's, plus the last
+  /// one if it was missed.
+  void _owed(SpottedBill s, List<Entry> run, DateTime now) {
+    DateTime? before;
+    int paid = 0;
+    for (final e in run) {
+      if (period.contains(e.when)) {
+        paid += e.spent;
+      } else if (before == null || e.when.isAfter(before)) {
+        before = e.when;
+      }
+    }
+    final missed = before == null
+        ? const <DateTime>[]
+        : s
+            .dates(DateRange(addDays(before, 15), period.start))
+            .where((d) => addDays(workingDayOnOrAfter(d), billWindowDays)
+                .isBefore(period.start))
+            .toList();
+    if (missed.isNotEmpty) _missed[s] = s.pence;
+    s.unpaid = math.max(
+        0, s.pence * s.inCycle(period) + (_missed[s] ?? 0) - paid);
+    if (missed.isNotEmpty && paid == 0) {
+      s.late = missed.last;
+    } else if (paid == 0) {
+      s.late = _lateDate(s, now);
+    }
+  }
+
+  DateTime? _lateDate(SpottedBill s, DateTime now) {
+    for (final d in s.dates(period)) {
+      if (workingDayOnOrAfter(d).isBefore(dateOnly(now))) return d;
+    }
+    return null;
+  }
+
 
   /// Still to pay this cycle, of the payments Kerb spotted itself.
   late final int unpaid;
@@ -259,7 +371,16 @@ class Forecast {
   /// The bills he listed, for this cycle.
   final BillPlan? listed;
   int get billsHeld => unpaid + (listed?.unpaidPence ?? 0);
-  int _billsIn(DateRange cycle) => math.max(_paidBills, _due(_bills, cycle));
+  int _onceIn(DateRange cycle) => cycle == period
+      ? _paidBills + _once.fold(0, (n, s) => n + s.unpaid)
+      : math.max(_paidBills,
+          _once.fold(0, (n, s) => n + s.pence * s.inCycle(cycle)));
+  int _monthlyIn(DateRange cycle) => _monthly.fold(
+      0,
+      (n, s) =>
+          n +
+          s.pence * s.inCycle(cycle) +
+          (cycle == period ? _missed[s] ?? 0 : 0));
   int _listedIn(DateRange cycle) {
     final plan = listed;
     if (plan == null) return 0;
@@ -276,8 +397,8 @@ class Forecast {
       income: _pence(settings
           .payFor(addDays(cycle.end, -1))
           .expectedIncomeForPeriod),
-      bills: _billsIn(cycle) + _listedIn(cycle),
-      subscriptions: _due(_subscriptions, cycle),
+      bills: _onceIn(cycle) + _listedIn(cycle),
+      subscriptions: _monthlyIn(cycle),
       reserve: _pence(settings.setAside),
       caps: capAllowance(caps, cycle),
       weekly: weekly,

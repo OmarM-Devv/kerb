@@ -234,7 +234,7 @@ class _SavingsPageState extends State<SavingsPage> {
                           _line('Bills and subscriptions still reserved',
                               f.billsHeld),
                           const Text(
-                              'Kerb uses the higher of last cycle’s bills and bills paid so far, plus recent monthly charges counted once. The bills you listed are added, and one Kerb also spotted is counted once. A monthly payment not seen for 35 days is treated as stopped. Caps are additional. Weekly limits scale with cycle length.'),
+                              'Kerb uses the higher of last cycle’s bills and bills paid so far, plus recent monthly charges counted once. The bills you listed are added, and one Kerb also spotted is counted once. A monthly payment that doesn’t arrive stays held back until it does, or you say on the Bills page that it has stopped. Caps are additional. Weekly limits scale with cycle length.'),
                           const Text(
                               'Your daily amount excludes planned savings, unpaid bills and your additional reserve. Planned savings stay held back from your balance until Kerb sees them move to a pot or one of your own accounts.')
                         ]),

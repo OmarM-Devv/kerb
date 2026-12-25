@@ -3,17 +3,30 @@
 
 import 'package:budget/kerb/bills/bills.dart';
 import 'package:budget/kerb/bills/bills_store.dart';
+import 'package:budget/kerb/dedupe/dedupe.dart';
 import 'package:budget/kerb/kerb_store.dart';
 import 'package:budget/kerb/payday/dates.dart';
+import 'package:budget/kerb/payday/kerb_data.dart';
 import 'package:budget/kerb/payday/money.dart';
+import 'package:budget/kerb/savings/savings_math.dart';
 import 'package:flutter/material.dart';
 
 class BillsBody extends StatefulWidget {
-  const BillsBody({super.key, this.store, this.plan});
+  const BillsBody(
+      {super.key,
+      this.store,
+      this.plan,
+      this.missing = const [],
+      this.onStopped});
   final KerbStore? store;
 
   /// What's due this pay period, to list what's still held back.
   final BillPlan? plan;
+
+  /// Payments Kerb expected from past ones and hasn't seen, and what to do
+  /// when he says one has stopped.
+  final List<SpottedBill> missing;
+  final Future<void> Function(SpottedBill)? onStopped;
 
   @override
   State<BillsBody> createState() => _BillsBodyState();
@@ -21,6 +34,7 @@ class BillsBody extends StatefulWidget {
 
 class _BillsBodyState extends State<BillsBody> {
   List<Bill>? _bills;
+  final Set<String> _stopped = {};
   BillsStore get _store => BillsStore(widget.store);
 
   @override
@@ -39,24 +53,79 @@ class _BillsBodyState extends State<BillsBody> {
         context: context, builder: (_) => _BillEditor(bill));
     if (result == null) return;
     final Bill? saved = result.bill;
-    saved == null ? await _store.remove(bill!.id) : await _store.put(saved);
+    if (saved == null) {
+      await _store.remove(bill!.id);
+    } else {
+      // A change counts from this pay period on; earlier ones keep the old
+      // amount, date and payee.
+      final DateTime from = widget.plan?.period.start ?? DateTime.now();
+      await _store.put(bill == null ? saved : bill.revised(saved, from));
+    }
     await _load();
   }
 
-  Future<void> _markPaid(BillDue d) async {
-    await _store.markPaid(d.bill.id, d.due);
+  Future<void> _markPaid(List<BillDue> dues, {KerbTxn? by}) async {
+    final Bill bill = dues.first.bill;
+    // A payment to someone Kerb didn't know: look for them from now on.
+    final String? payee =
+        by == null || normaliseMerchant(by.name).isEmpty ? null : by.name;
+    await _store.markPaid(bill.id, dues.map((d) => d.due), payee: payee);
     await _load();
   }
 
-  Widget _due(BillDue d, BillPlan plan) => ListTile(
-        title: Text("${d.bill.name} · ${formatGbpCompact(d.bill.pence / 100)}"),
-        subtitle: Text(d.lateOn(plan.today)
-            ? "Due ${formatShortDate(d.due)}, not seen leaving yet"
-            : "Due ${formatShortDate(d.due)}"),
+  static String _amount(int pence) => formatGbpCompact(pence / 100);
+
+  /// One bill's due dates still held back. Late ones share a row, so one tap
+  /// clears them.
+  Widget _due(List<BillDue> dues, BillPlan plan) {
+    final BillDue d = dues.first;
+    final bool late = d.lateOn(plan.today);
+    final int pence = dues.fold(0, (n, x) => n + x.pence);
+    return ListTile(
+      title: Text("${d.bill.name} · ${_amount(pence)}"),
+      subtitle: Text(dues.length > 1
+          ? "${dues.length} not seen leaving yet, due "
+              "${dues.map((x) => formatShortDate(x.due)).join(", ")}"
+          : late
+              ? "Due ${formatShortDate(d.due)}, not seen leaving yet"
+              : "Due ${formatShortDate(d.due)}"),
+      trailing: TextButton(
+        key: ValueKey("markPaid-${d.bill.id}-${isoDate(d.due)}"),
+        onPressed: () => _markPaid(dues),
+        child: const Text("Mark paid"),
+      ),
+    );
+  }
+
+  Widget _ask(BillDue d) {
+    final KerbTxn t = d.maybe!;
+    final bool known = d.bill.canRecognise &&
+        normaliseMerchant(t.name).contains(normaliseMerchant(d.bill.keyword));
+    return ListTile(
+      title: Text("Was this your ${d.bill.name}?"),
+      subtitle: Text("${_amount(-t.pence)}"
+          "${t.name.trim().isEmpty ? "" : " to ${t.name.trim()}"} on "
+          "${formatShortDate(t.date)}. Due ${formatShortDate(d.due)}, "
+          "${_amount(d.pence)}."),
+      trailing: FilledButton(
+        key: ValueKey("yes-${d.bill.id}-${isoDate(d.due)}"),
+        onPressed: () => _markPaid([d], by: known ? null : t),
+        child: const Text("Yes"),
+      ),
+    );
+  }
+
+  Widget _spotted(SpottedBill s) => ListTile(
+        title: Text("${s.name} · ${_amount(s.unpaid)}"),
+        subtitle: Text("Usually leaves about ${formatShortDate(s.late!)}. "
+            "Not seen yet."),
         trailing: TextButton(
-          key: ValueKey("markPaid-${d.bill.id}-${isoDate(d.due)}"),
-          onPressed: () => _markPaid(d),
-          child: const Text("Mark paid"),
+          key: ValueKey("stopped-${s.key}"),
+          onPressed: () async {
+            setState(() => _stopped.add(s.key));
+            await widget.onStopped?.call(s);
+          },
+          child: const Text("Stopped"),
         ),
       );
 
@@ -73,6 +142,18 @@ class _BillsBodyState extends State<BillsBody> {
       for (final BillDue d in plan?.unpaid ?? const <BillDue>[])
         if (marked[d.bill.id]?.contains(isoDate(d.due)) == false) d
     ];
+    // Late ones of the same bill together, the rest one by one.
+    final Map<String, List<BillDue>> rows = {};
+    for (final BillDue d in held) {
+      final String key = d.lateOn(plan!.today)
+          ? d.bill.id
+          : "${d.bill.id} ${isoDate(d.due)}";
+      (rows[key] ??= []).add(d);
+    }
+    final List<SpottedBill> missing = [
+      for (final SpottedBill s in widget.missing)
+        if (!_stopped.contains(s.key)) s
+    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -85,13 +166,16 @@ class _BillsBodyState extends State<BillsBody> {
               "Moving home? Give the old rent a last date and the new one a "
               "first date, and add the deposit as a one-off."),
         ),
-        if (held.isNotEmpty) ...[
+        for (final BillDue d in plan?.toCheck ?? const <BillDue>[])
+          if (held.contains(d)) _ask(d),
+        for (final SpottedBill s in missing) _spotted(s),
+        if (rows.isNotEmpty) ...[
           const Padding(
             padding: EdgeInsets.fromLTRB(18, 8, 18, 0),
             child: Text("Held back until it leaves your account, or you say "
                 "it's paid:"),
           ),
-          for (final BillDue d in held) _due(d, plan!),
+          for (final List<BillDue> d in rows.values) _due(d, plan!),
           const Divider(),
         ],
         for (final Bill b in bills)
@@ -303,7 +387,7 @@ class _BillEditorState extends State<_BillEditor> {
                 decoration: const InputDecoration(
                     labelText: "Payee in Monzo (optional)",
                     helperText: "Lets Kerb tick it off when it's paid. Without "
-                        "it, Kerb looks for the bill's name or exact amount.",
+                        "it, Kerb looks for the bill's name, or asks you.",
                     helperMaxLines: 3),
               ),
               if (_error != null)

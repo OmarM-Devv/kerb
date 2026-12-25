@@ -111,14 +111,22 @@ class SavingsMonitor extends ChangeNotifier {
     if (settings != null && settings.isConfigured) {
       final range = budgetFetchRange(settings, now);
       final listed =
-          await BillsStore(store).loadTracked(currentPayPeriod(settings, now).start);
+          await BillsStore(store).loadTracked(now);
       final txns = await const DbKerbSources().getRange(range.union(
           DateRange(BillPlan.historyFrom(listed, range.start), range.end)));
       final period = budgetPayPeriod(settings, txns, now);
       plan = BillPlan(listed, txns, period, now);
       next = Forecast(settings, await CapsStore().loadCaps(), config.food,
           rows, rules, now, await store.getJson(choicesKey) ?? {},
-          payPeriod: period, listed: plan);
+          payPeriod: period,
+          listed: plan,
+          stillExpected:
+              ((await store.getJson(_expectedKey))?['keys'] as List? ?? [])
+                  .whereType<String>()
+                  .toSet(),
+          stopped: await store.getJson(_stoppedKey) ?? {});
+      await store
+          .setJson(_expectedKey, {'keys': next.expected.toList()..sort()});
       final balance = await LastBalance.load(store, now);
       if (balance != null) {
         short = plan.shortfall(balance.availablePence(txns) -
@@ -139,7 +147,9 @@ class SavingsMonitor extends ChangeNotifier {
         next == null
             ? null
             : reserveJson(next.period,
-                held: next.extraHeld, savings: next.current.savings));
+                held: next.extraHeld,
+                savings: next.current.savings,
+                carried: plan!.carriedPence));
     // The home card reads these along with the balance.
     if (await readBalanceNotes(store, now, now) != before) {
       kerbBudgetSettingsChanged.value++;
@@ -155,6 +165,17 @@ class SavingsMonitor extends ChangeNotifier {
       notificationError = true;
       notifyListeners();
     }
+  }
+
+  static const _expectedKey = 'bills.expected', _stoppedKey = 'bills.stopped';
+
+  /// He no longer pays this: stop holding money back for it.
+  Future<void> stopExpecting(SpottedBill s) async {
+    await store.setJson(_stoppedKey, {
+      ...?await store.getJson(_stoppedKey),
+      s.key: isoDate(DateTime.now())
+    });
+    kerbBudgetSettingsChanged.value++;
   }
 
   String? _lastSchedule;

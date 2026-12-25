@@ -17,7 +17,11 @@ class BillsPage extends StatelessWidget {
         listWidgets: [
           ListenableBuilder(
               listenable: savings,
-              builder: (context, _) => BillsBody(plan: savings.bills)),
+              builder: (context, _) => BillsBody(
+                    plan: savings.bills,
+                    missing: savings.forecast?.late ?? const [],
+                    onStopped: savings.stopExpecting,
+                  )),
         ],
       );
 }
@@ -32,6 +36,7 @@ class KerbBillsCard extends StatelessWidget {
             ? BillsCard(
                 plan: savings.bills,
                 shortfall: savings.shortfall,
+                missing: savings.forecast?.late.length ?? 0,
                 onTap: () => pushRoute(context, const BillsPage()),
               )
             : const SizedBox.shrink(),
