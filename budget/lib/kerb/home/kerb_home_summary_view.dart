@@ -1,6 +1,6 @@
-// Kerb: the home card's body, with its data sources injected so it is
-// widget-tested inside a plain MaterialApp. KerbHomeSummary (the widget on
-// Cashew's home page) wires it to the database.
+// Kerb: "Safe to spend today", with its data sources injected so it is
+// widget-tested inside a plain MaterialApp. KerbHomeSummary wires it to the
+// database.
 //
 // Live updates: one drift stream of transactions covering the pay period and
 // every cap period; settings changes arrive via kerbBudgetSettingsChanged;
@@ -10,7 +10,9 @@ import 'dart:async';
 
 import 'package:budget/kerb/caps/caps_math.dart';
 import 'package:budget/kerb/caps/caps_store.dart';
+import 'package:budget/kerb/home/home_parts.dart';
 import 'package:budget/kerb/home/home_summary_math.dart';
+import 'package:budget/kerb/home/kerb_amount.dart';
 import 'package:budget/kerb/kerb_store.dart';
 import 'package:budget/kerb/payday/dates.dart';
 import 'package:budget/kerb/payday/kerb_data.dart';
@@ -18,6 +20,7 @@ import 'package:budget/kerb/payday/last_balance.dart';
 import 'package:budget/kerb/payday/money.dart';
 import 'package:budget/kerb/payday/payday_math.dart';
 import 'package:budget/kerb/payday/payday_store.dart';
+import 'package:budget/kerb/theme/kerb_colors.dart';
 import 'package:flutter/material.dart';
 
 class KerbHomeSummaryView extends StatefulWidget {
@@ -140,13 +143,10 @@ class _KerbHomeSummaryViewState extends State<KerbHomeSummaryView> {
       categoryNames: _names,
       now: now,
     );
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
-      child: KerbHomeSummaryCard(
-        data: data,
-        onOpenPayday: widget.onOpenPayday,
-        onOpenCaps: widget.onOpenCaps,
-      ),
+    return KerbHomeSummaryCard(
+      data: data,
+      onOpenPayday: widget.onOpenPayday,
+      onOpenCaps: widget.onOpenCaps,
     );
   }
 }
@@ -166,178 +166,137 @@ class KerbHomeSummaryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
+    final KerbColors c = KerbColors.of(context);
     final SafeToSpend? budget = data.budget;
-    final bool alarming = (budget?.isOverspent ?? false) ||
-        data.overCaps.isNotEmpty;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (budget == null)
-          _SetUpPrompt(onTap: onOpenPayday)
-        else
-          _Panel(
-            key: const ValueKey("kerbBudgetPanel"),
-            color: alarming
-                ? scheme.errorContainer
-                : scheme.secondaryContainer,
-            onTap: onOpenPayday,
-            child: _BudgetBody(budget: budget, alarming: alarming),
+    return KerbCard(
+      color: budget?.isOverspent ?? false ? c.alertTint : null,
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          MergeSemantics(
+            child: Semantics(
+              button: true,
+              child: InkWell(
+                key: const ValueKey("kerbBudgetPanel"),
+                onTap: onOpenPayday,
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: budget == null
+                      ? const _SetUpPrompt()
+                      : _BudgetBody(budget: budget),
+                ),
+              ),
+            ),
           ),
-        if (data.hasCapAlerts) ...[
-          const SizedBox(height: 8),
-          _Panel(
-            key: const ValueKey("kerbCapsPanel"),
-            color: scheme.surfaceContainerHigh,
-            onTap: onOpenCaps,
-            child: _CapAlerts(data: data),
-          ),
+          if (data.hasCapAlerts)
+            InkWell(
+              key: const ValueKey("kerbCapsPanel"),
+              onTap: onOpenCaps,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: _CapAlerts(data: data),
+              ),
+            ),
         ],
-      ],
-    );
-  }
-}
-
-class _Panel extends StatelessWidget {
-  const _Panel({super.key, required this.color, required this.child, this.onTap});
-  final Color color;
-  final Widget child;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: color,
-      borderRadius: BorderRadius.circular(18),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(padding: const EdgeInsets.all(16), child: child),
       ),
     );
   }
 }
 
 class _SetUpPrompt extends StatelessWidget {
-  const _SetUpPrompt({this.onTap});
-  final VoidCallback? onTap;
+  const _SetUpPrompt();
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    return Material(
-      color: scheme.secondaryContainer,
-      borderRadius: BorderRadius.circular(18),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          child: Row(
-            children: [
-              Icon(Icons.event_available_rounded,
-                  color: scheme.onSecondaryContainer),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  "Set up your payday budget",
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      color: scheme.onSecondaryContainer,
-                      fontWeight: FontWeight.bold),
-                ),
-              ),
-              Icon(Icons.chevron_right_rounded,
-                  color: scheme.onSecondaryContainer),
-            ],
-          ),
+    final KerbColors c = KerbColors.of(context);
+    return Row(children: [
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const KerbText("Set up your payday budget", 15, 20, bold: true),
+            KerbText("See what’s safe to spend each day", 13, 17,
+                color: c.ink2),
+          ],
         ),
       ),
-    );
+      const SizedBox(width: 12),
+      const KerbChevron(),
+    ]);
   }
 }
 
 class _BudgetBody extends StatelessWidget {
-  const _BudgetBody({required this.budget, required this.alarming});
+  const _BudgetBody({required this.budget});
   final SafeToSpend budget;
-  final bool alarming;
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    final TextTheme text = Theme.of(context).textTheme;
-    final Color fg =
-        alarming ? scheme.onErrorContainer : scheme.onSecondaryContainer;
-    final double budgetTotal = budget.budget;
-    final double progress = budgetTotal <= 0
-        ? 1
-        : (budget.spent / budgetTotal).clamp(0.0, 1.0).toDouble();
+    final KerbColors c = KerbColors.of(context);
+    final bool large = kerbLargeText(context);
     final double leftToday = budget.leftForToday;
+    final Color quiet = budget.isOverspent ? c.ink : c.ink2;
+    final Widget words = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const KerbText("Safe to spend today", 15, 20, bold: true),
+        KerbText(daysUntilPaydayText(budget), 13, 17, color: quiet),
+      ],
+    );
+    final Widget figure = KerbAmount(
+      (budget.safeToSpendToday * 100).round(),
+      28,
+      32,
+      key: const ValueKey("kerbSafeToSpend"),
+      small: 0.62,
+      maxScale: 1.6,
+      alignment: large
+          ? AlignmentDirectional.centerStart
+          : AlignmentDirectional.centerEnd,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text("Safe to spend today",
-            style: text.labelLarge?.copyWith(color: fg.withOpacity(0.8))),
-        const SizedBox(height: 2),
-        Text(
-          formatGbp(budget.safeToSpendToday),
-          key: const ValueKey("kerbSafeToSpend"),
-          style: text.headlineMedium
-              ?.copyWith(color: fg, fontWeight: FontWeight.bold),
-        ),
-        const SizedBox(height: 2),
-        Text(daysUntilPaydayText(budget),
-            style: text.bodyMedium?.copyWith(color: fg)),
-        if (budget.limitedByBalance && !budget.isOverspent) ...[
+        if (large) ...[
+          words,
           const SizedBox(height: 4),
-          Text(
-            "Limited by your Monzo balance (${formatGbp(budget.balance! < 0 ? 0 : budget.balance!)} "
-            "after money set aside)",
-            key: const ValueKey("kerbLimitedByBalance"),
-            style: text.bodySmall?.copyWith(color: fg),
-          ),
+          figure,
+        ] else
+          Row(children: [
+            Expanded(child: words),
+            const SizedBox(width: 12),
+            ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 170),
+                child: figure),
+          ]),
+        if (budget.limitedByBalance && !budget.isOverspent) ...[
+          const SizedBox(height: 8),
+          KerbText(
+              "Limited by your Monzo balance "
+              "(${formatGbp(budget.balance! < 0 ? 0 : budget.balance!)} "
+              "after money set aside)",
+              13,
+              17,
+              key: const ValueKey("kerbLimitedByBalance"),
+              color: quiet),
         ],
         if (budget.isOverspent) ...[
           const SizedBox(height: 8),
-          Row(
-            children: [
-              Icon(Icons.error_rounded, size: 18, color: scheme.error),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  "Over budget by ${formatGbp(budget.overBy)} this pay period",
-                  style: text.bodyMedium?.copyWith(
-                      color: scheme.error, fontWeight: FontWeight.bold),
-                ),
-              ),
-            ],
-          ),
+          KerbText("Over budget by ${formatGbp(budget.overBy)} this pay period",
+              15, 20,
+              bold: true, color: c.alertInk),
         ] else if (budget.spentToday > 0) ...[
-          const SizedBox(height: 4),
-          Text(
-            leftToday >= 0
-                ? "Left for today: ${formatGbp(leftToday)}"
-                : "Over today's allowance by ${formatGbp(-leftToday)}",
-            style: text.bodySmall?.copyWith(
-                color: leftToday >= 0 ? fg : scheme.error,
-                fontWeight: leftToday >= 0 ? null : FontWeight.bold),
-          ),
+          const SizedBox(height: 8),
+          KerbText(
+              leftToday >= 0
+                  ? "Left for today: ${formatGbp(leftToday)}"
+                  : "Over today's allowance by ${formatGbp(-leftToday)}",
+              13,
+              17,
+              bold: leftToday < 0,
+              color: leftToday >= 0 ? quiet : c.alertInk),
         ],
-        const SizedBox(height: 12),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(6),
-          child: LinearProgressIndicator(
-            value: progress,
-            minHeight: 8,
-            color: budget.isOverspent ? scheme.error : scheme.primary,
-            backgroundColor: fg.withOpacity(0.15),
-          ),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          "${formatGbp(budget.spent)} spent of ${formatGbp(budgetTotal)} "
-          "this pay period",
-          style: text.bodySmall?.copyWith(color: fg.withOpacity(0.85)),
-        ),
       ],
     );
   }
@@ -349,55 +308,48 @@ class _CapAlerts extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    final TextTheme text = Theme.of(context).textTheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (final NamedCapStatus c in data.overCaps)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 3),
-            child: Row(
-              children: [
-                Icon(Icons.block_rounded, size: 18, color: scheme.error),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(c.name,
-                      style: text.bodyLarge?.copyWith(
-                          color: scheme.error, fontWeight: FontWeight.bold)),
-                ),
-                Text(
-                  c.status.overBy > 0
-                      ? "Over by ${formatGbp(c.status.overBy)}"
-                      : "Cap reached",
-                  style: text.bodyLarge?.copyWith(
-                      color: scheme.error, fontWeight: FontWeight.bold),
-                ),
-              ],
-            ),
-          ),
-        for (final NamedCapStatus c in data.warningCaps)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 3),
-            child: Row(
-              children: [
-                Icon(Icons.warning_amber_rounded,
-                    size: 18, color: scheme.tertiary),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(c.name,
-                      style: text.bodyMedium
-                          ?.copyWith(color: scheme.onSurface)),
-                ),
-                Text(
-                  "${(c.status.fraction * 100).floor()}% · "
-                  "${formatGbp(c.status.remaining)} left",
-                  style: text.bodyMedium?.copyWith(color: scheme.tertiary),
-                ),
-              ],
-            ),
-          ),
-      ],
-    );
+    final KerbColors c = KerbColors.of(context);
+    Widget row(NamedCapStatus cap, IconData icon, Color color, String state) {
+      final bool large = kerbLargeText(context);
+      final Widget name =
+          KerbText(cap.name, 15, 20, color: color, maxLines: large ? 2 : 1);
+      final Widget words = KerbText(state, 15, 20, bold: true, color: color);
+      return MergeSemantics(
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 44),
+          child: Row(children: [
+            Icon(icon, size: 18, color: color),
+            const SizedBox(width: 8),
+            Expanded(
+                child: large
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [name, words])
+                    : name),
+            if (!large) ...[const SizedBox(width: 12), words],
+          ]),
+        ),
+      );
+    }
+
+    return Column(children: [
+      const KerbLine(),
+      const SizedBox(height: 4),
+      for (final NamedCapStatus s in data.overCaps)
+        row(
+            s,
+            Icons.block_rounded,
+            c.alertInk,
+            s.status.overBy > 0
+                ? "Over by ${formatGbp(s.status.overBy)}"
+                : "Cap reached"),
+      for (final NamedCapStatus s in data.warningCaps)
+        row(
+            s,
+            Icons.warning_amber_rounded,
+            c.wantInk,
+            "${(s.status.fraction * 100).floor()}% · "
+            "${formatGbp(s.status.remaining)} left"),
+    ]);
   }
 }

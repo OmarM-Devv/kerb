@@ -3,6 +3,7 @@ import 'package:budget/kerb/savings/savings_app.dart';
 import 'package:budget/kerb/caps/cap_alerts_app.dart';
 import 'package:budget/kerb/food/food.dart';
 import 'package:budget/kerb/food/reminders.dart';
+import 'package:budget/kerb/glance/glance_source.dart';
 import 'package:budget/kerb/kerb_store.dart';
 import 'package:budget/kerb/monzo/monzo_app.dart';
 import 'package:budget/kerb/payday/dates.dart';
@@ -59,6 +60,11 @@ class FoodMonitor {
         entries, await loadRules(), now, started, targets.day, targets.food);
     final prep = Prep.fromJson(await store.getJson('prep.${food.week.key}'));
     foodState.value = (food: food, prep: prep);
+    try {
+      await glance.update(entries, food.rules, now);
+    } catch (e) {
+      debugPrint('Kerb glance refresh: ${e.runtimeType}');
+    }
 
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
       try {

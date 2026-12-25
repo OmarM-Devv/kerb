@@ -1,3 +1,4 @@
+import 'package:budget/kerb/home/home_parts.dart';
 import 'package:budget/kerb/payday/dates.dart';
 import 'package:budget/kerb/payday/money.dart';
 import 'package:budget/kerb/payday/payday_settings_page.dart';
@@ -16,13 +17,28 @@ void _open(BuildContext context, Widget page) {
 }
 
 class SavingsCard extends StatelessWidget {
-  const SavingsCard({super.key});
+  const SavingsCard({super.key}) : _row = false;
+
+  /// One line for the home screen's Plans card.
+  const SavingsCard.row({super.key}) : _row = true;
+  final bool _row;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
       listenable: savings,
       builder: (context, _) {
         final plan = savings.forecast?.current;
+        if (_row) {
+          final goal = savings.goal;
+          return KerbPlanRow(
+              title: 'Savings',
+              detail: plan != null
+                  ? '${_money(plan.savings)} planned this period'
+                  : goal.target != null
+                      ? '${_money(goal.saved)} of ${_money(goal.target!)} saved'
+                      : 'Set a goal',
+              onTap: () => _open(context, const SavingsPage()));
+        }
         final today =
             plan != null && isSameDay(plan.period.start, DateTime.now());
         return Card(

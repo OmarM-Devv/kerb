@@ -1,6 +1,7 @@
 import 'package:budget/kerb/caps/caps_math.dart';
 import 'package:budget/kerb/food/food.dart';
 import 'package:budget/kerb/food/food_app.dart';
+import 'package:budget/kerb/home/home_parts.dart';
 import 'package:budget/kerb/kerb_store.dart';
 import 'package:budget/kerb/payday/money.dart';
 import 'package:budget/kerb/setup/targets.dart';
@@ -8,6 +9,36 @@ import 'package:budget/kerb/setup/welcome.dart';
 import 'package:flutter/material.dart';
 
 String _money(int pence) => formatGbpCompact(pence / 100);
+
+/// The home screen's row: this week's food out. The rest is on [FoodPage].
+class FoodRow extends StatelessWidget {
+  const FoodRow({super.key, required this.food, this.first = false, this.onTap});
+  final FoodWeek food;
+  final bool first;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final int over = food.spent - food.limit;
+    final String resets = 'Resets ${weekdays[food.day - 1]}';
+    return KerbPlanRow(
+        title: 'Food out this week',
+        detail: over > 0 ? '${_money(over)} over · $resets' : resets,
+        value: '${_money(food.spent)} of ${_money(food.limit)}',
+        alert: over > 0,
+        first: first,
+        onTap: onTap);
+  }
+}
+
+class FoodPage extends StatelessWidget {
+  const FoodPage({super.key});
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+      appBar: AppBar(title: const Text('Food out this week')),
+      body: const SafeArea(child: SingleChildScrollView(child: FoodCard())));
+}
 
 class FoodCard extends StatelessWidget {
   const FoodCard({super.key});
