@@ -86,15 +86,15 @@ Kerb keeps your data **only on the phone**: transactions, budgets and settings a
 - **Settings > Backups > Export Cashew Data File** saves a full backup file: transactions, budgets, settings and Kerb's own data (payday, caps, bills, goals and the record of which Monzo payments are already in the app). Save it to Files or iCloud Drive. Restore it later with **Settings > Backups > Import Cashew Data File**.
 - **Settings > Import & Export > Export CSV File** gives a spreadsheet of transactions. Use it as a readable copy; it's not a full backup.
 
-Then close Kerb fully and open it again. Kerb doesn't sync until you do, because the restored data loads when the app starts.
+Then close Kerb fully and open it again. The backup only replaces your data when the app starts, so nothing you enter before then is kept, and Kerb doesn't sync until then.
 
 Your Monzo client secret and login are never in a backup. After restoring onto a fresh install you may need to connect Monzo again (see [MONZO-SETUP.md](MONZO-SETUP.md)), because Keychain items are tied to the signing identity.
 
 What to expect when Monzo syncs after a restore:
 
 - Payments already in the backup aren't added twice. Payments made since the backup are imported again, back to about 90 days. For older ones, use **Re-import full history** on the Monzo sync screen.
-- If Kerb isn't sure whether a payment is already there, it counts it once and lists it under **Settings > Kerb > Monzo sync** as **Check this payment**.
-- **Backups made before this version** don't include Kerb's own data. They still restore, but on a fresh install you have to set up payday, caps, bills and goals again, and Monzo payments you had deleted can come back. Make a new backup after updating.
+- If Kerb isn't sure whether a payment is already there, or you may have deleted it, it doesn't add a second one. It lists the payment under **Settings > Kerb > Monzo sync** as **Check this payment**.
+- **Backups made before this version** don't include Kerb's own data. They still restore, but on a fresh install you have to set up payday, caps, bills and goals again. The next sync compares the last 90 days with Monzo: if an amount differs, Kerb uses Monzo's (unless you changed it after the payment settled) and asks you to check. Make a new backup after updating.
 
 ## Troubleshooting
 

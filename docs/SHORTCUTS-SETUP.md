@@ -68,8 +68,9 @@ Kerb treats two records as the same purchase when they have the same amount to t
 - If Monzo sync has already imported the payment, the Apple Pay log is skipped.
 - If the Apple Pay log came first, which is the usual case, the later Monzo import links to it instead of adding a second transaction.
 - If iOS didn't send a merchant, the amount and time decide.
-- A tap with another bank's card only matches Monzo if it's the same shop within 2 minutes.
+- A tap within 2 minutes of a Monzo payment for the same amount matches even if the shop's name differs, or you've renamed it.
+- If the card's name doesn't mention Monzo, only a payment for the same amount within a few minutes matches, and Kerb always asks you to check.
 - When a match isn't certain, Kerb counts the payment once and lists it under **Settings > Kerb > Monzo sync** as **Check this payment**.
-- If iOS delivers the same tap twice within 2 minutes, it's logged once.
+- If iOS delivers the same tap twice within 2 minutes, it's logged once. For another bank's card, two taps more than 15 seconds apart are both logged and you're asked to check.
 
-Pre-authorisations that settle at a different amount, such as some hotels and fuel pumps, won't match. In that case delete the Apple Pay entry by hand.
+If Monzo took a different amount from the tap, such as at some hotels and fuel pumps, Kerb uses Monzo's amount and asks you to check. If you changed the amount yourself, yours stays.

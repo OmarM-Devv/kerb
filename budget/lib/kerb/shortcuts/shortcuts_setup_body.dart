@@ -31,6 +31,8 @@ String describeTestResult(ApplePayLogResult r) {
     case ApplePayLogStatus.alreadyFromMonzo:
       return "The test payment was treated as a duplicate. Wait two minutes "
           "and try again.";
+    case ApplePayLogStatus.deferred:
+      return "Close and reopen Kerb to finish restoring your backup first.";
     case ApplePayLogStatus.noCategory:
       return "Add an expense category first, then try again.";
     case ApplePayLogStatus.invalid:

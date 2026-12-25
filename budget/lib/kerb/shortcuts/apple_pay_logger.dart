@@ -19,6 +19,7 @@
 
 import 'package:budget/kerb/categorise/categoriser.dart';
 import 'package:budget/kerb/dedupe/dedupe.dart';
+import 'package:budget/kerb/kerb_backup.dart';
 import 'package:budget/kerb/kerb_store.dart';
 import 'package:budget/kerb/monzo/monzo_dedupe.dart';
 import 'package:budget/kerb/monzo/sync_review.dart';
@@ -66,6 +67,9 @@ enum ApplePayLogStatus {
   duplicateDelivery,
   alreadyFromMonzo,
   invalid,
+
+  /// A restored backup is about to replace the database: logged after that.
+  deferred,
 
   /// Not in pounds, so left for Monzo sync.
   foreignCurrency,
@@ -177,6 +181,11 @@ DedupeEntry? findRepeatDelivery(
       return (title: "Already logged from Monzo", description: what);
     case ApplePayLogStatus.duplicateDelivery:
       return null;
+    case ApplePayLogStatus.deferred:
+      return (
+        title: "Apple Pay payment saved",
+        description: "Close and reopen Kerb to finish restoring your backup"
+      );
     case ApplePayLogStatus.invalid:
     case ApplePayLogStatus.foreignCurrency:
       return (title: "Apple Pay payment not logged", description: r.error);
@@ -264,6 +273,13 @@ class ApplePayLogger {
           id: "tap-${event.time.toUtc().toIso8601String()}", text: text));
 
   Future<ApplePayLogResult> _log(ApplePayEvent event) async {
+    if (await kerbRestorePending(_kerb)) {
+      final dynamic waiting = (await _kerb.getJson(deferredTapsKey))?["taps"];
+      await _kerb.setJson(deferredTapsKey, {
+        "taps": [if (waiting is List) ...waiting, event.toQueueItem()]
+      });
+      return ApplePayLogResult(ApplePayLogStatus.deferred, event: event);
+    }
     final MonzoCards cards = await MonzoCards.load(_kerb);
     final bool otherCard = cards.isOther(event.card);
     if (event.foreignAmount != null) {
@@ -396,6 +412,30 @@ class ApplePayLogger {
       debugPrint("Kerb Apple Pay: processed ${items.length} queued item(s)");
     }
     return results;
+  }
+
+  /// Logs taps kept back while a restore was waiting. Quiet, as it runs while
+  /// the app is starting. One that can't be saved is kept for next time.
+  Future<void> logDeferred() async {
+    final dynamic waiting = (await _kerb.getJson(deferredTapsKey))?["taps"];
+    if (waiting is! List) return;
+    final List<dynamic> left = [];
+    for (final dynamic item in waiting) {
+      if (item is! Map) continue;
+      final ApplePayEvent? event =
+          applePayEventFromQueueItem(item, _clock()).event;
+      if (event == null) continue;
+      try {
+        final ApplePayLogResult r =
+            await log(event, showFeedback: false, recheckCaps: false);
+        if (r.status == ApplePayLogStatus.failed ||
+            r.status == ApplePayLogStatus.noCategory) left.add(item);
+      } catch (e) {
+        debugPrint("Kerb Apple Pay: save failed: ${e.runtimeType}");
+        left.add(item);
+      }
+    }
+    await _kerb.setJson(deferredTapsKey, left.isEmpty ? null : {"taps": left});
   }
 
   /// "Test it": a £0.01 payment through the same path, then deleted again.
