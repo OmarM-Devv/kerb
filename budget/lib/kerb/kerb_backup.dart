@@ -20,8 +20,18 @@ const int kerbSettingsPk = 1;
 
 const String _pendingKey = "restore.pending";
 
+const String _withoutStateKey = "restore.withoutState";
+
+/// Apple Pay taps that arrived between restoring and reopening Kerb.
+const String deferredTapsKey = "applePay.deferred";
+
 /// Only true of this phone right now: neither saved nor overwritten.
-const Set<String> _deviceOnly = {_pendingKey, LastBalance.storeKey};
+const Set<String> _deviceOnly = {
+  _pendingKey,
+  _withoutStateKey,
+  deferredTapsKey,
+  LastBalance.storeKey,
+};
 
 final RegExp _secretKey =
     RegExp("secret|token|password", caseSensitive: false);
@@ -29,8 +39,8 @@ final RegExp _secretKey =
 bool _travels(String key) =>
     !_deviceOnly.contains(key) && !_secretKey.hasMatch(key);
 
-/// The database file has been replaced but the app hasn't restarted yet:
-/// Kerb must not sync against it.
+/// A backup is waiting to replace the database on the next launch: anything
+/// saved now would be lost, so Kerb neither syncs nor logs.
 Future<bool> kerbRestorePending(KerbStore store) async =>
     await store.getString(_pendingKey) != null;
 
@@ -40,13 +50,33 @@ Future<void> kerbMarkRestorePending(KerbStore store) =>
 Future<void> kerbClearRestorePending(KerbStore store) =>
     store.setString(_pendingKey, null);
 
-Future<String> encodeKerbState(KerbStore store) async => jsonEncode({
-      "kerb": 1,
-      "values": {
-        for (final e in (await store.readAll()).entries)
-          if (_travels(e.key)) e.key: e.value
-      },
-    });
+/// The restored backup had no Kerb data, so what Kerb remembers about Monzo
+/// payments describes another database. Cleared once sync has checked it.
+Future<bool> kerbRestoredWithoutState(KerbStore store) async =>
+    await store.getString(_withoutStateKey) != null;
+
+Future<void> kerbMarkRestoredWithoutState(KerbStore store) =>
+    store.setString(_withoutStateKey, "1");
+
+Future<void> kerbForgetRestoredWithoutState(KerbStore store) async {
+  if (await kerbRestoredWithoutState(store)) {
+    await store.setString(_withoutStateKey, null);
+  }
+}
+
+Future<String> encodeKerbState(KerbStore store) async {
+  final InMemoryKerbStore copy = InMemoryKerbStore();
+  (await store.readAll()).forEach((k, v) {
+    if (_travels(k)) copy.values[k] = v;
+  });
+  // Has the last digits of the account number. The next sync sets it again.
+  final Map<String, dynamic>? state =
+      await copy.getJson(MonzoSyncState.storeKey);
+  if (state?.remove("accountLabel") != null) {
+    await copy.setJson(MonzoSyncState.storeKey, state);
+  }
+  return jsonEncode({"kerb": 1, "values": copy.values});
+}
 
 /// Replaces Kerb's state with what [json] holds. Returns false, changing
 /// nothing, when there is none (a backup from an older build): sync then

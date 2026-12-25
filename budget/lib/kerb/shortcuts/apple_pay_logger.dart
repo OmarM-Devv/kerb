@@ -2,9 +2,11 @@
 // without any prompt, then nudges with today's safe-to-spend.
 //
 //   1. dedupe repeated deliveries of the same event (same merchant and
-//      amount within 2 minutes of an existing Apple Pay log);
+//      amount within 2 minutes of an existing Apple Pay log). Monzo sync adds
+//      back a real second purchase; nothing would for another bank's card, so
+//      there only an instant repeat is dropped and a later one is flagged;
 //   2. dedupe against Monzo: if Monzo sync already imported the payment
-//      (findDuplicate, +-36h), don't log it again;
+//      (fitTap), don't log it again;
 //   3. category from MerchantCategoriser, else a default expense category;
 //   4. insert, show "safe to spend today", re-check caps.
 //
@@ -17,7 +19,9 @@
 
 import 'package:budget/kerb/categorise/categoriser.dart';
 import 'package:budget/kerb/dedupe/dedupe.dart';
+import 'package:budget/kerb/kerb_backup.dart';
 import 'package:budget/kerb/kerb_store.dart';
+import 'package:budget/kerb/monzo/monzo_dedupe.dart';
 import 'package:budget/kerb/monzo/sync_review.dart';
 import 'package:budget/kerb/payday/kerb_data.dart';
 import 'package:budget/kerb/payday/money.dart';
@@ -25,6 +29,7 @@ import 'package:budget/kerb/payday/payday_math.dart';
 import 'package:budget/kerb/payday/payday_service.dart';
 import 'package:budget/kerb/shortcuts/apple_pay_card.dart';
 import 'package:budget/kerb/shortcuts/apple_pay_event.dart';
+import 'package:budget/kerb/shortcuts/tap_log.dart';
 import 'package:flutter/foundation.dart';
 
 /// DedupeEntry.source values for transactions already in the app.
@@ -62,6 +67,9 @@ enum ApplePayLogStatus {
   duplicateDelivery,
   alreadyFromMonzo,
   invalid,
+
+  /// A restored backup is about to replace the database: logged after that.
+  deferred,
 
   /// Not in pounds, so left for Monzo sync.
   foreignCurrency,
@@ -173,6 +181,11 @@ DedupeEntry? findRepeatDelivery(
       return (title: "Already logged from Monzo", description: what);
     case ApplePayLogStatus.duplicateDelivery:
       return null;
+    case ApplePayLogStatus.deferred:
+      return (
+        title: "Apple Pay payment saved",
+        description: "Close and reopen Kerb to finish restoring your backup"
+      );
     case ApplePayLogStatus.invalid:
     case ApplePayLogStatus.foreignCurrency:
       return (title: "Apple Pay payment not logged", description: r.error);
@@ -214,14 +227,7 @@ class ApplePayLogger {
   /// Shows a snackbar.
   final void Function(String title, String? description)? feedback;
 
-  Future<void> _lock = Future.value();
-
-  /// Serialises logging so two deliveries of one event can't both insert.
-  Future<T> _locked<T>(Future<T> Function() task) {
-    final Future<T> result = _lock.then((_) => task());
-    _lock = result.then((_) {}, onError: (_) {});
-    return result;
-  }
+  KerbStore get _kerb => _store ?? KerbStore.instance;
 
   void _show(ApplePayLogResult r) {
     final f = applePayFeedback(r);
@@ -247,7 +253,8 @@ class ApplePayLogger {
     bool showFeedback = true,
     bool recheckCaps = true,
   }) async {
-    final ApplePayLogResult r = await _locked(() => _log(event));
+    // The same lock as Monzo sync: neither may miss what the other is adding.
+    final ApplePayLogResult r = await withMonzoImportsLock(() => _log(event));
     debugPrint("Kerb Apple Pay: ${r.status.name}");
     if (showFeedback) _show(r);
     if (r.status == ApplePayLogStatus.logged && recheckCaps) {
@@ -261,13 +268,19 @@ class ApplePayLogger {
   }
 
   Future<void> _flag(ApplePayEvent event, String text) => SyncReview.add(
-      _store ?? KerbStore.instance,
+      _kerb,
       SyncReview(
           id: "tap-${event.time.toUtc().toIso8601String()}", text: text));
 
   Future<ApplePayLogResult> _log(ApplePayEvent event) async {
-    final MonzoCards cards =
-        await MonzoCards.load(_store ?? KerbStore.instance);
+    if (await kerbRestorePending(_kerb)) {
+      final dynamic waiting = (await _kerb.getJson(deferredTapsKey))?["taps"];
+      await _kerb.setJson(deferredTapsKey, {
+        "taps": [if (waiting is List) ...waiting, event.toQueueItem()]
+      });
+      return ApplePayLogResult(ApplePayLogStatus.deferred, event: event);
+    }
+    final MonzoCards cards = await MonzoCards.load(_kerb);
     final bool otherCard = cards.isOther(event.card);
     if (event.foreignAmount != null) {
       final String what = event.merchant.isEmpty
@@ -291,22 +304,41 @@ class ApplePayLogger {
 
     final DedupeEntry? repeat = findRepeatDelivery(event, nearby);
     if (repeat != null) {
-      return ApplePayLogResult(ApplePayLogStatus.duplicateDelivery,
-          event: event, matchedId: repeat.id);
+      if (!otherCard ||
+          repeat.time.toUtc().difference(event.time.toUtc()).abs() <=
+              instantWindow) {
+        return ApplePayLogResult(ApplePayLogStatus.duplicateDelivery,
+            event: event, matchedId: repeat.id);
+      }
+      await _flag(
+          event,
+          "Two ${formatGbp(-event.amount)} taps (${event.card}) within two "
+          "minutes. Kerb logged both. If you only paid once, delete one.");
     }
 
-    final DedupeEntry incoming = DedupeEntry(
-      id: "incoming",
-      amount: event.amount,
-      time: event.time,
-      merchant: event.merchant,
-      source: KerbTxnOrigin.applePay,
-      otherCard: otherCard,
-    );
-    final DedupeEntry? monzo = findDuplicate(
-        incoming, nearby.where((e) => e.source == KerbTxnOrigin.monzo));
+    DedupeEntry? monzo;
+    Fit? best;
+    Duration bestGap = Duration.zero;
+    for (final DedupeEntry e in nearby) {
+      if (e.source != KerbTxnOrigin.monzo) continue;
+      if (e.pence != (event.amount * 100).round()) continue;
+      final Duration gap =
+          e.time.toUtc().difference(event.time.toUtc()).abs();
+      final Fit? fit = fitTap(
+          sameAmount: true,
+          tapMerchant: event.merchant,
+          paymentMerchant: e.merchant,
+          gap: gap,
+          otherCard: otherCard);
+      if (fit == null) continue;
+      if (best == null ||
+          fit.rank < best.rank ||
+          fit.rank == best.rank && gap < bestGap) {
+        (monzo, best, bestGap) = (e, fit, gap);
+      }
+    }
     if (monzo != null) {
-      if (isUncertainMatch(incoming, monzo)) {
+      if (best!.unsure) {
         await _flag(
             event,
             "A ${formatGbp(-event.amount)} Apple Pay tap looks like the Monzo "
@@ -338,6 +370,11 @@ class ApplePayLogger {
     if (pk == null) {
       return ApplePayLogResult(ApplePayLogStatus.failed, event: event);
     }
+    await TapLog.add(_kerb, pk, (
+      pence: (event.amount * 100).round(),
+      merchant: event.merchant,
+      time: event.time,
+    ));
 
     SafeToSpend? safe;
     try {
@@ -375,6 +412,30 @@ class ApplePayLogger {
       debugPrint("Kerb Apple Pay: processed ${items.length} queued item(s)");
     }
     return results;
+  }
+
+  /// Logs taps kept back while a restore was waiting. Quiet, as it runs while
+  /// the app is starting. One that can't be saved is kept for next time.
+  Future<void> logDeferred() async {
+    final dynamic waiting = (await _kerb.getJson(deferredTapsKey))?["taps"];
+    if (waiting is! List) return;
+    final List<dynamic> left = [];
+    for (final dynamic item in waiting) {
+      if (item is! Map) continue;
+      final ApplePayEvent? event =
+          applePayEventFromQueueItem(item, _clock()).event;
+      if (event == null) continue;
+      try {
+        final ApplePayLogResult r =
+            await log(event, showFeedback: false, recheckCaps: false);
+        if (r.status == ApplePayLogStatus.failed ||
+            r.status == ApplePayLogStatus.noCategory) left.add(item);
+      } catch (e) {
+        debugPrint("Kerb Apple Pay: save failed: ${e.runtimeType}");
+        left.add(item);
+      }
+    }
+    await _kerb.setJson(deferredTapsKey, left.isEmpty ? null : {"taps": left});
   }
 
   /// "Test it": a £0.01 payment through the same path, then deleted again.

@@ -203,9 +203,9 @@ class _MonzoSettingsBodyState extends State<MonzoSettingsBody> {
                             await _service.confirmReview(r);
                             await _loadReviews();
                           }),
-                  child: Text(r.matchedTo == null ? "Done" : "Same payment"),
+                  child: Text(r.yes),
                 ),
-                if (r.matchedTo != null)
+                if (r.no case final String no)
                   TextButton(
                     key: Key("monzo-review-split-${r.id}"),
                     onPressed: _busy
@@ -214,7 +214,7 @@ class _MonzoSettingsBodyState extends State<MonzoSettingsBody> {
                               await _service.splitReview(r);
                               await _loadReviews();
                             }),
-                    child: const Text("Separate payment"),
+                    child: Text(no),
                   ),
               ]),
             ],
@@ -402,8 +402,9 @@ class _StatusCard extends StatelessWidget {
                   "${b.totalBalancePence != b.balancePence ? " (with pots ${_money(b.totalBalancePence)})" : ""}"),
             if (status.fullHistoryPartial)
               const Text(
-                  "Full history wasn't available (the 5-minute window after "
-                  "approval had passed), so only the last 90 days were imported."),
+                  "Some older payments are missing: Monzo only gives Kerb the "
+                  "last 90 days, except in the 5 minutes after you approve it. "
+                  "Re-import full history to get them."),
             if (status.message != null) ...[
               const SizedBox(height: 6),
               Text(status.message!, style: text.bodySmall),

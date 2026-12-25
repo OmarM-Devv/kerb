@@ -147,6 +147,7 @@ class MonzoService {
   // ---------------------------------------------------------------------
 
   Future<MonzoStatus> refreshStatus() async {
+    await SyncReview.load(store); // sets syncReviewsWaiting
     final MonzoSyncState state = await MonzoSyncState.load(store);
     MonzoPhase phase;
     if (!await api.hasClientCredentials()) {

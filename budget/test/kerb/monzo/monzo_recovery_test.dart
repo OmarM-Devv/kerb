@@ -109,32 +109,26 @@ void main() {
     test('a row he edited is kept as he left it, and doubts are flagged',
         () async {
       final DateTime when = now.subtract(const Duration(days: 10));
-      LedgerTransaction copy(LedgerTransaction t,
-              {String? name, double? amount, DateTime? date, String? cat}) =>
-          LedgerTransaction(
-              pk: t.pk,
-              name: name ?? t.name,
-              amount: amount ?? t.amount,
-              date: date ?? t.date,
-              categoryPk: cat ?? t.categoryPk,
-              walletPk: t.walletPk);
       rig.fake.addTx(fakeTx('tx_1', when, -2000, merchant: 'Fake Shop'));
       await rig.sync.run();
 
       // Renamed, and seconds reset as Cashew does: still certain.
-      await editAndLoseMap((t) => copy(t,
+      await editAndLoseMap((t) => t.copyWith(
           name: 'My name', date: when.add(const Duration(seconds: 31))));
       expect(rig.ledger.transactions.values.single.name, 'My name');
       expect(await SyncReview.load(rig.store), isEmpty);
 
-      // Amount changed: kept, flagged.
-      await editAndLoseMap((t) => copy(t, name: 'Fake Shop', amount: -10));
+      // Amount changed after it settled, so it's his: kept, flagged.
+      await editAndLoseMap((t) => t.copyWith(
+          name: 'Fake Shop',
+          amount: -10,
+          modified: now.subtract(const Duration(days: 2))));
       expect(rig.ledger.transactions.values.single.amount, -10);
       expect((await SyncReview.load(rig.store)).single.text,
           allOf(contains('£10.00'), contains('£20.00')));
 
       // Date changed: matched on a best guess, flagged.
-      await editAndLoseMap((t) => copy(t,
+      await editAndLoseMap((t) => t.copyWith(
           amount: -20, date: when.subtract(const Duration(hours: 5))));
       expect(rig.ledger.transactions, hasLength(1));
       final SyncReview review = (await SyncReview.load(rig.store)).single;
@@ -161,7 +155,8 @@ void main() {
           merchant: 'Fake Noodles'));
       await rig.sync.run();
       expect(rig.ledger.transactions.keys, ['ap']);
-      expect((await SyncReview.load(rig.store)).single.matchedTo, 'ap');
+      expect((await map()).records['tx_l']!.pk, 'ap');
+      expect(rig.ledger.transactions['ap']!.name, 'Lunch with Sam');
     });
 
     test('two real payments of the same amount both survive', () async {
@@ -180,6 +175,41 @@ void main() {
       expect(rig.ledger.transactions, hasLength(3));
       expect(await SyncReview.load(rig.store), isEmpty);
     });
+  });
+
+  test('"Separate payment" gives a tap to the payment that came later',
+      () async {
+    final DateTime online = now.subtract(const Duration(hours: 5));
+    final DateTime at = now.subtract(const Duration(hours: 1));
+    rig.ledger.addApplePay(LedgerTransaction(
+        pk: 'ap', name: '', amount: -10, date: at, categoryPk: '1',
+        walletPk: 'w'));
+    rig.fake.addTx(fakeTx('tx_online', online, -1000, merchant: 'Fake Online'));
+    await rig.sync.run(); // all it could be so far, but hours apart
+    rig.fake.addTx(fakeTx('tx_tap', at.add(const Duration(seconds: 3)), -1000,
+        merchant: 'Fake Cafe'));
+    later();
+    await rig.sync.run();
+    expect(rig.ledger.transactions, hasLength(2));
+
+    await rig.sync.splitMatch((await SyncReview.load(rig.store)).single);
+    final MonzoImportMap m = await map();
+    expect(rig.ledger.transactions, hasLength(2));
+    expect(m.records['tx_tap']!.pk, 'ap');
+    final LedgerTransaction own =
+        rig.ledger.transactions[m.records['tx_online']!.pk]!;
+    expect((own.name, own.date.toUtc()), ('Fake Online', online));
+    expect(await SyncReview.load(rig.store), isEmpty);
+  });
+
+  test('not synced for over 90 days: he is told payments are missing',
+      () async {
+    await rig.sync.run();
+    later(const Duration(days: 88));
+    expect((await rig.sync.run()).partial, isFalse);
+    later(const Duration(days: 120));
+    expect((await rig.sync.run()).partial, isTrue);
+    expect((await MonzoSyncState.load(rig.store)).fullHistoryPartial, isTrue);
   });
 
   group('taps from another card', () {

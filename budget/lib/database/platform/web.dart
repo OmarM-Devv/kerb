@@ -59,6 +59,9 @@ Future overwriteDefaultDB(Uint8List dataStore) async {
   await kerbMarkRestorePending(KerbStore.instance);
 }
 
+// Kerb: on the web the database is replaced at once.
+Future<void> discardRestoredDB() async {}
+
 // Similar to DriftWebStorage.volatile, except we can load an initial db
 // https://github.com/simolus3/drift/discussions/1082
 class InMemoryWebStorage implements DriftWebStorage {

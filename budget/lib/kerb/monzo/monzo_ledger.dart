@@ -12,6 +12,9 @@ class LedgerCategory {
   final bool income;
 }
 
+/// Where a row came from.
+enum RowKind { monzo, applePay, manual }
+
 class LedgerTransaction {
   const LedgerTransaction({
     required this.pk,
@@ -21,6 +24,8 @@ class LedgerTransaction {
     required this.categoryPk,
     required this.walletPk,
     this.card = "",
+    this.kind = RowKind.manual,
+    this.modified,
   });
 
   final String pk;
@@ -34,8 +39,33 @@ class LedgerTransaction {
 
   /// Card an Apple Pay tap was made with, "" when unknown.
   final String card;
+  final RowKind kind;
+
+  /// When the app last saved the row, if known.
+  final DateTime? modified;
 
   int get pence => (amount * 100).round();
+
+  LedgerTransaction copyWith({
+    String? name,
+    double? amount,
+    DateTime? date,
+    String? categoryPk,
+    String? walletPk,
+    RowKind? kind,
+    DateTime? modified,
+  }) =>
+      LedgerTransaction(
+        pk: pk,
+        name: name ?? this.name,
+        amount: amount ?? this.amount,
+        date: date ?? this.date,
+        categoryPk: categoryPk ?? this.categoryPk,
+        walletPk: walletPk ?? this.walletPk,
+        card: card,
+        kind: kind ?? this.kind,
+        modified: modified ?? this.modified,
+      );
 }
 
 abstract class MonzoLedger {
@@ -76,13 +106,15 @@ abstract class MonzoLedger {
   /// Moves an existing transaction into [walletPk]. Returns false if missing.
   Future<bool> moveToWallet(String pk, String walletPk);
 
-  /// Transactions logged by Apple Pay (Shortcuts) between [start] and [end].
-  Future<List<LedgerTransaction>> applePayTransactionsBetween(
-      DateTime start, DateTime end);
+  /// Everything dated between [start] and [end] that a Monzo payment could
+  /// already be: earlier imports, Apple Pay taps and payments he typed in.
+  Future<List<LedgerTransaction>> rowsBetween(DateTime start, DateTime end);
 
-  /// Transactions Kerb imported from Monzo, dated between [start] and [end].
-  Future<List<LedgerTransaction>> monzoTransactionsBetween(
-      DateTime start, DateTime end);
+  /// Renames and re-dates a row. Only for one Kerb imported itself.
+  Future<void> relabel(String pk, String name, DateTime date);
+
+  /// Date of the earliest Monzo import in the app, or null if there is none.
+  Future<DateTime?> firstImportDate();
 
   /// The transaction as it is in the app now, or null if missing.
   Future<LedgerTransaction?> find(String pk);
@@ -90,6 +122,13 @@ abstract class MonzoLedger {
   /// Which of [pks] were deleted in the app (as opposed to never having been
   /// in this database, e.g. after restoring an older backup).
   Future<Set<String>> deletedInApp(Iterable<String> pks);
+
+  /// True when the app's list of deletions is full, so older ones may have
+  /// dropped off it.
+  Future<bool> deletionsForgotten();
+
+  /// When he last deleted a transaction that isn't one of [known].
+  Future<DateTime?> lastDeletionExcept(Set<String> known);
 
   /// Current categoryFk for each pk that still exists (deleted ones are
   /// simply absent from the result).
@@ -116,24 +155,19 @@ class InMemoryMonzoLedger implements MonzoLedger {
   final Map<String, String> categoryNames = {};
   final Map<String, LedgerTransaction> transactions = {};
 
-  /// pks of transactions that came from Apple Pay.
-  final Set<String> applePayPks = {};
-
-  /// pks of transactions imported from Monzo.
-  final Set<String> monzoPks = {};
-  final Set<String> deletedPks = {};
+  /// pk -> when it was deleted.
+  final Map<String, DateTime> deletedPks = {};
   final Map<String, String> wallets = {};
   int _next = 1;
 
   /// Deletes like the app does: Cashew logs every deletion.
   void deleteInApp(String pk) {
     transactions.remove(pk);
-    deletedPks.add(pk);
+    deletedPks[pk] = DateTime.now();
   }
 
   void addApplePay(LedgerTransaction t) {
-    transactions[t.pk] = t;
-    applePayPks.add(t.pk);
+    transactions[t.pk] = t.copyWith(kind: RowKind.applePay);
   }
 
   @override
@@ -165,15 +199,7 @@ class InMemoryMonzoLedger implements MonzoLedger {
     // No await before the write, so tests may call it without awaiting.
     final LedgerTransaction? t = transactions[pk];
     if (t == null) return false;
-    transactions[pk] = LedgerTransaction(
-      pk: t.pk,
-      name: t.name,
-      amount: t.amount,
-      date: t.date,
-      categoryPk: categoryPk,
-      walletPk: t.walletPk,
-      card: t.card,
-    );
+    transactions[pk] = t.copyWith(categoryPk: categoryPk);
     return true;
   }
 
@@ -201,7 +227,6 @@ class InMemoryMonzoLedger implements MonzoLedger {
     required String walletPk,
   }) async {
     final String pk = "txn-${_next++}";
-    monzoPks.add(pk);
     transactions[pk] = LedgerTransaction(
       pk: pk,
       name: name,
@@ -209,6 +234,7 @@ class InMemoryMonzoLedger implements MonzoLedger {
       date: date,
       categoryPk: categoryPk,
       walletPk: walletPk,
+      kind: RowKind.monzo,
     );
     return pk;
   }
@@ -217,15 +243,7 @@ class InMemoryMonzoLedger implements MonzoLedger {
   Future<bool> updateAmount(String pk, double amount) async {
     final LedgerTransaction? t = transactions[pk];
     if (t == null) return false;
-    transactions[pk] = LedgerTransaction(
-      pk: t.pk,
-      name: t.name,
-      amount: amount,
-      date: t.date,
-      categoryPk: t.categoryPk,
-      walletPk: t.walletPk,
-      card: t.card,
-    );
+    transactions[pk] = t.copyWith(amount: amount);
     return true;
   }
 
@@ -233,45 +251,48 @@ class InMemoryMonzoLedger implements MonzoLedger {
   Future<bool> moveToWallet(String pk, String walletPk) async {
     final LedgerTransaction? t = transactions[pk];
     if (t == null) return false;
-    transactions[pk] = LedgerTransaction(
-      pk: t.pk,
-      name: t.name,
-      amount: t.amount,
-      date: t.date,
-      categoryPk: t.categoryPk,
-      walletPk: walletPk,
-      card: t.card,
-    );
+    transactions[pk] = t.copyWith(walletPk: walletPk);
     return true;
   }
 
   @override
-  Future<List<LedgerTransaction>> applePayTransactionsBetween(
-      DateTime start, DateTime end) async {
-    return transactions.values
-        .where((t) =>
-            applePayPks.contains(t.pk) &&
-            !t.date.isBefore(start) &&
-            !t.date.isAfter(end))
-        .toList();
-  }
-
-  @override
-  Future<List<LedgerTransaction>> monzoTransactionsBetween(
+  Future<List<LedgerTransaction>> rowsBetween(
           DateTime start, DateTime end) async =>
       transactions.values
-          .where((t) =>
-              monzoPks.contains(t.pk) &&
-              !t.date.isBefore(start) &&
-              !t.date.isAfter(end))
+          .where((t) => !t.date.isBefore(start) && !t.date.isAfter(end))
           .toList();
+
+  @override
+  Future<void> relabel(String pk, String name, DateTime date) async =>
+      transactions[pk] = transactions[pk]!.copyWith(name: name, date: date);
+
+  @override
+  Future<DateTime?> firstImportDate() async {
+    final List<DateTime> dates = [
+      for (final LedgerTransaction t in transactions.values)
+        if (t.kind == RowKind.monzo) t.date
+    ]..sort();
+    return dates.firstOrNull;
+  }
 
   @override
   Future<LedgerTransaction?> find(String pk) async => transactions[pk];
 
   @override
   Future<Set<String>> deletedInApp(Iterable<String> pks) async =>
-      pks.toSet().intersection(deletedPks);
+      pks.toSet().intersection(deletedPks.keys.toSet());
+
+  @override
+  Future<bool> deletionsForgotten() async => false;
+
+  @override
+  Future<DateTime?> lastDeletionExcept(Set<String> known) async {
+    final List<DateTime> times = [
+      for (final e in deletedPks.entries)
+        if (!known.contains(e.key)) e.value
+    ]..sort();
+    return times.lastOrNull;
+  }
 
   @override
   Future<Map<String, String>> currentCategories(Iterable<String> pks) async {

@@ -35,6 +35,14 @@ class ApplePayEvent {
   final String? foreignAmount;
 
   String get note => applePayNote(card);
+
+  /// In the App Intent queue's format, see [applePayEventFromQueueItem].
+  Map<String, String> toQueueItem() => {
+        "merchant": merchant,
+        "amount": foreignAmount ?? amount.abs().toStringAsFixed(2),
+        "card": card,
+        "timestamp": time.toUtc().toIso8601String(),
+      };
 }
 
 /// Either an event or the reason it couldn't be read.

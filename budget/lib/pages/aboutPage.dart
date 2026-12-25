@@ -1,4 +1,5 @@
 import 'dart:math';
+import 'package:budget/database/platform/shared.dart';
 import 'package:budget/functions.dart';
 import 'package:budget/main.dart';
 import 'package:budget/pages/accountsPage.dart';
@@ -986,6 +987,7 @@ class AboutDeepLinking extends StatelessWidget {
 // Note that this is different than forceDeleteDB()
 Future clearDatabase(BuildContext context) async {
   openLoadingPopup(context);
+  await discardRestoredDB(); // Kerb: or it would come back on the next launch
   await Future.wait([database.deleteEverything(), sharedPreferences.clear()]);
   await database.close();
   popRoute(context);

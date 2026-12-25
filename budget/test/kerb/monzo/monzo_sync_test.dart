@@ -3,6 +3,7 @@ import 'package:budget/kerb/monzo/monzo_api.dart';
 import 'package:budget/kerb/monzo/monzo_ledger.dart';
 import 'package:budget/kerb/monzo/monzo_state.dart';
 import 'package:budget/kerb/monzo/monzo_sync.dart';
+import 'package:budget/kerb/monzo/sync_review.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_monzo.dart';
@@ -234,7 +235,8 @@ void main() {
     expect(m.records['tx_coffee2']!.pk, isNot('ap-1'));
   });
 
-  test('a different amount is not linked to Apple Pay', () async {
+  test('a tap Monzo took a different amount for is counted once, and asked '
+      'about', () async {
     await approve();
     final DateTime tap = now.subtract(const Duration(hours: 5));
     rig.ledger.addApplePay(LedgerTransaction(
@@ -242,8 +244,13 @@ void main() {
         categoryPk: '4', walletPk: 'w'));
     rig.fake.addTx(fakeTx('tx_fuel', tap, -6000, merchant: 'Fake Fuel'));
     final MonzoSyncResult r = await rig.sync.run();
-    expect(r.linked, 0);
-    expect(r.inserted, 1);
+    expect(r.linked, 1);
+    expect(r.inserted, 0);
+    expect(rig.ledger.transactions['ap-2']!.amount, -1);
+    final SyncReview q = (await SyncReview.load(rig.store)).single;
+    expect((q.yes, q.no), ('Use £60.00', 'Use £1.00'));
+    await rig.sync.confirmMatch(q);
+    expect(rig.ledger.transactions['ap-2']!.amount, -60);
   });
 
   test('learns from a re-categorisation and applies it to new imports',

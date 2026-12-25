@@ -156,7 +156,7 @@ void main() {
     await backend.insert(
         title: 'Fake Shop', amount: -1, note: 'Apple Pay · Example Bank',
         categoryPk: '3', walletPk: other, date: DateTime(2026, 12, 1));
-    final LedgerTransaction t = (await ledger.applePayTransactionsBetween(
+    final LedgerTransaction t = (await ledger.rowsBetween(
             DateTime(2026, 11), DateTime(2027)))
         .single;
     expect(t.card, 'Example Bank');

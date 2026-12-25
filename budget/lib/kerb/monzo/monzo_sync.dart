@@ -25,16 +25,19 @@
 //     KerbStore; if Omar re-categorises an imported transaction, the next
 //     sync teaches the categoriser that merchant's new category;
 //   * a payment already in the app but missing from that map (a restored
-//     backup) is recognised by its time, amount and name, not added again;
+//     backup, a tap, one he typed in) is recognised, not added again
+//     (payment_match.dart);
 //   * a mapped payment missing from the app counts as deleted only if the
-//     app logged the deletion; otherwise the database is an older backup and
-//     the payment is imported again;
+//     app recorded the deletion; otherwise the database is an older backup:
+//     the payment is imported again and every other row in range is compared
+//     with Monzo;
 //   * a pending payment that Monzo later declines is set to £0;
-//   * where Kerb can't be sure, it keeps one row, changes nothing he entered,
-//     and lists the payment for review (sync_review.dart).
+//   * where Kerb can't be sure, it counts the payment once, deletes nothing,
+//     and lists it for review (sync_review.dart).
 
 import 'package:budget/kerb/categorise/categoriser.dart';
 import 'package:budget/kerb/dedupe/dedupe.dart';
+import 'package:budget/kerb/kerb_backup.dart';
 import 'package:budget/kerb/kerb_store.dart';
 import 'package:budget/kerb/monzo/monzo_api.dart';
 import 'package:budget/kerb/monzo/monzo_dedupe.dart';
@@ -42,10 +45,12 @@ import 'package:budget/kerb/monzo/monzo_ledger.dart';
 import 'package:budget/kerb/monzo/monzo_models.dart';
 import 'package:budget/kerb/monzo/own_accounts.dart';
 import 'package:budget/kerb/monzo/monzo_state.dart';
+import 'package:budget/kerb/monzo/payment_match.dart';
 import 'package:budget/kerb/monzo/secret_store.dart';
 import 'package:budget/kerb/monzo/sync_review.dart';
 import 'package:budget/kerb/payday/money.dart';
 import 'package:budget/kerb/shortcuts/apple_pay_card.dart';
+import 'package:budget/kerb/shortcuts/tap_log.dart';
 
 class MonzoSyncResult {
   int inserted = 0;
@@ -184,6 +189,12 @@ class MonzoSync {
       final DateTime base = state.lastTransactionAt ?? floor;
       since = base.subtract(overlap);
       if (since.isBefore(floor)) since = floor;
+      // Not synced for longer than Monzo lets Kerb look back (an old backup,
+      // or Kerb unused for months): there's a gap, so say so.
+      if ((state.lastSyncAt ?? base).isBefore(floor)) {
+        result.partial = true;
+        state.fullHistoryPartial = true;
+      }
     }
 
     final _Context ctx = _Context(
@@ -197,6 +208,8 @@ class MonzoSync {
       ownExternal: ownExternal,
       recovering: wantFull || state.lastTransactionAt == null,
       cards: await MonzoCards.load(store),
+      now: now,
+      deletedUntil: await _unexplainedDeletion(state),
     );
 
     Future<void> fetchFrom(DateTime? from) async {
@@ -247,7 +260,8 @@ class MonzoSync {
     final ctx = _Context(accountId:'',ownAccounts:{},ownUserId:null,
       walletPk:state.walletPk!,categories:await ledger.mainCategories(),
       state:state,result:result,statement:true,ownExternal:ownExternal,
-      recovering:true,cards:await MonzoCards.load(store));
+      recovering:true,cards:await MonzoCards.load(store),now:_now().toUtc(),
+      deletedUntil:await _unexplainedDeletion(state));
     for(int i=0;i<rows.length;i+=100){
       await _processPage(rows.skip(i).take(100).toList(),ctx);
     }
@@ -287,46 +301,99 @@ class MonzoSync {
         final MonzoImportMap map = await MonzoImportMap.load(store);
         final MonzoImportRecord? r = map.records[id];
         if (r == null) return;
-        r.settled = true;
-        await map.save(store);
         await _flag(
             id,
             "${_describe(r.merchant, r.pence, r.created)} was pending and "
             "Monzo no longer lists it. If it was cancelled, delete it in Kerb.");
-      });
-
-  /// Brings the import map in line with the database it describes. Cashew
-  /// logs every deletion, so a payment that's missing without a log was never
-  /// in this database (an older backup was restored): forget it, and look
-  /// back as far as Monzo allows so it's imported again.
-  Future<void> _reconcileWithLedger(MonzoSyncState state) =>
-      withMonzoImportsLock(() async {
-        final MonzoImportMap map = await MonzoImportMap.load(store);
-        if (map.records.isEmpty) return;
-        final Set<String> present =
-            (await ledger.currentCategories(map.linkedPks)).keys.toSet();
-        final Set<String> deleted =
-            await ledger.deletedInApp(map.linkedPks.difference(present));
-        final DateTime floor = _now().toUtc().subtract(incrementalLimit);
-        int forgotten = 0;
-        map.records.removeWhere((_, r) {
-          r.deleted = !present.contains(r.pk);
-          if (!r.deleted || deleted.contains(r.pk)) return false;
-          forgotten++;
-          // Too old for a normal sync: only a full re-import has it.
-          if (r.created.isBefore(floor)) state.fullHistoryPartial = true;
-          return true;
-        });
-        if (forgotten > 0) {
-          state.lastTransactionAt = null;
-          await state.save(store);
-        }
+        r.settled = true;
         await map.save(store);
       });
 
-  Future<void> _flag(String id, String text, {String? matchedTo}) =>
+  /// Brings the import map in line with the database it describes. Cashew
+  /// records every deletion, so a payment that's missing without a record was
+  /// never in this database (an older backup was restored): forget it, look
+  /// back as far as Monzo allows so it's imported again, and check the rows
+  /// that are there, which may be out of date too.
+  Future<void> _reconcileWithLedger(MonzoSyncState state) =>
+      withMonzoImportsLock(() async {
+        final MonzoImportMap map = await MonzoImportMap.load(store);
+        final Map<String, String> present =
+            await ledger.currentCategories(map.linkedPks);
+        final Set<String> missing =
+            map.linkedPks.difference(present.keys.toSet());
+        final Set<String> deleted = missing.isEmpty
+            ? const {}
+            : await ledger.deletedInApp(missing);
+        final bool forgetful =
+            missing.isNotEmpty && await ledger.deletionsForgotten();
+        final DateTime now = _now().toUtc();
+        final DateTime floor = now.subtract(incrementalLimit);
+        final List<String> lost = [];
+        for (final MapEntry<String, MonzoImportRecord> e
+            in map.records.entries) {
+          final MonzoImportRecord r = e.value;
+          if (present.containsKey(r.pk)) {
+            r.deleted = r.deletionKnown = false;
+          } else if (deleted.contains(r.pk) || r.deletionKnown) {
+            r.deleted = r.deletionKnown = true;
+          } else if (r.deleted && forgetful) {
+            // An older build says deleted, and the proof may be long gone.
+            await _askToAdd(e.key, r.merchant, r.pence, r.created);
+            r.deletionKnown = true;
+          } else {
+            lost.add(e.key);
+          }
+        }
+        final bool unlinked = lost.isNotEmpty ||
+            await kerbRestoredWithoutState(store) ||
+            (map.records.isEmpty &&
+                state.unlinkedUntil == null &&
+                await ledger.firstImportDate() != null);
+        if (unlinked) {
+          state
+            ..unlinkedFrom = (await ledger.firstImportDate())?.toUtc()
+            ..unlinkedUntil = now
+            ..lastTransactionAt = null;
+          for (final String id in lost) {
+            await SyncReview.remove(store, id);
+            // Too old for a normal sync: only a full re-import has it.
+            if (map.records.remove(id)!.created.isBefore(floor)) {
+              state.fullHistoryPartial = true;
+            }
+          }
+          for (final MonzoImportRecord r in map.records.values) {
+            if (r.deleted) continue;
+            r.verify = true;
+            // Not a correction he made: the row is just older.
+            r.categoryPk = present[r.pk]!;
+          }
+          await state.save(store);
+        }
+        if (unlinked || map.records.isNotEmpty) await map.save(store);
+        await kerbForgetRestoredWithoutState(store);
+      });
+
+  /// After an unlinked restore, the last deletion in the database that Kerb
+  /// can't put a payment to. Payments missing from before then may have been
+  /// deleted on purpose.
+  Future<DateTime?> _unexplainedDeletion(MonzoSyncState state) async =>
+      state.unlinkedUntil == null
+          ? null
+          : ledger.lastDeletionExcept(
+              (await MonzoImportMap.load(store)).linkedPks);
+
+  Future<void> _askToAdd(
+          String id, String name, int pence, DateTime created) =>
       SyncReview.add(
-          store, SyncReview(id: id, text: text, matchedTo: matchedTo));
+          store,
+          SyncReview(
+              id: id,
+              kind: ReviewKind.add,
+              text: "${_describe(name, pence, created)} is in Monzo but not in "
+                  "Kerb. You may have deleted it, so Kerb hasn't added it."));
+
+  Future<void> _flag(String id, String text) =>
+      SyncReview.add(store, SyncReview(id: id, text: text));
 
   static String _describe(String name, int pence, DateTime date) {
     final DateTime d = date.toLocal();
@@ -336,42 +403,178 @@ class MonzoSync {
         "${d.month.toString().padLeft(2, "0")}/${d.year}";
   }
 
-  /// "Same payment" in the review list: files a matched Apple Pay tap under
-  /// Monzo, and remembers its card as Monzo's.
+  /// The first answer in the review list ([SyncReview.yes]).
   Future<void> confirmMatch(SyncReview item) async {
-    if (item.matchedTo != null) {
-      final LedgerTransaction? row = await ledger.find(item.matchedTo!);
-      final String? wallet = (await MonzoSyncState.load(store)).walletPk;
+    await withMonzoImportsLock(() async {
       final MonzoImportMap map = await MonzoImportMap.load(store);
-      if (row != null &&
-          wallet != null &&
-          (map.records[item.id]?.linkedApplePay ?? false)) {
-        await ledger.moveToWallet(row.pk, wallet);
-        await MonzoCards.confirm(store, row.card);
+      final MonzoImportRecord? r = map.records[item.id];
+      if (r == null) return;
+      switch (item.kind) {
+        case ReviewKind.note:
+          return;
+        case ReviewKind.add:
+          if (r.deleted) await _giveOwnRow(item.id, r, map);
+        case ReviewKind.amount:
+          await _answerAmount(item, r, item.monzoPence);
+        case ReviewKind.match:
+          if (r.pk != item.matchedTo) return;
+          final LedgerTransaction? row = await ledger.find(r.pk);
+          if (row != null && r.linkedApplePay) {
+            final String? wallet = (await MonzoSyncState.load(store)).walletPk;
+            if (wallet != null) await ledger.moveToWallet(row.pk, wallet);
+            await MonzoCards.confirm(store, row.card);
+          }
+          r.unsure = false;
+          await map.save(store);
+      }
+    });
+    await SyncReview.remove(store, item.id);
+    // Same payment, but the amounts still differ: that's the next question.
+    if (item.kind == ReviewKind.match) {
+      final MonzoImportRecord? r =
+          (await MonzoImportMap.load(store)).records[item.id];
+      final LedgerTransaction? row = r == null ? null : await ledger.find(r.pk);
+      if (row != null && row.pence != r!.pence) {
+        await _flagAmount(item.id, row, r.pence);
       }
     }
-    await SyncReview.remove(store, item.id);
   }
 
-  /// "Separate payment" in the review list: gives the Monzo payment its own
-  /// row and leaves the one it was matched to alone.
+  /// The second answer in the review list ([SyncReview.no]).
   Future<void> splitMatch(SyncReview item) async {
     await withMonzoImportsLock(() async {
       final MonzoImportMap map = await MonzoImportMap.load(store);
       final MonzoImportRecord? r = map.records[item.id];
-      final String? wallet = (await MonzoSyncState.load(store)).walletPk;
-      if (r == null || r.pk != item.matchedTo || wallet == null) return;
-      r.pk = await ledger.insertTransaction(
-        name: r.merchant,
-        amount: r.pence / 100,
-        date: r.created.toLocal(),
-        categoryPk: r.categoryPk,
-        walletPk: wallet,
-      );
-      r.linkedApplePay = false;
-      await map.save(store);
+      if (r == null) return;
+      if (item.kind == ReviewKind.amount) {
+        await _answerAmount(item, r, item.appPence);
+      } else if (item.kind == ReviewKind.match && r.pk == item.matchedTo) {
+        if (!await _rematch(item.id, r, map)) {
+          await _giveOwnRow(item.id, r, map);
+        }
+      }
     });
     await SyncReview.remove(store, item.id);
+  }
+
+  Future<void> _answerAmount(
+      SyncReview item, MonzoImportRecord r, int? pence) async {
+    if (pence == null || r.pk != item.matchedTo) return;
+    final LedgerTransaction? row = await ledger.find(r.pk);
+    if (row != null && row.pence != pence) {
+      await ledger.updateAmount(r.pk, pence / 100);
+    }
+  }
+
+  /// The row [r] was matched to isn't its own. If another payment fits that
+  /// row and was added separately, the two swap, so nothing is added twice.
+  Future<bool> _rematch(
+      String id, MonzoImportRecord r, MonzoImportMap map) async {
+    final LedgerTransaction? row = await ledger.find(r.pk);
+    if (row == null) return false;
+    final PaymentMatcher matcher = PaymentMatcher(
+        taps: await TapLog.load(store),
+        cards: await MonzoCards.load(store),
+        loose: (_) => false);
+    MapEntry<String, MonzoImportRecord>? best;
+    PaymentMatch? bestMatch;
+    for (final MapEntry<String, MonzoImportRecord> e in map.records.entries) {
+      final MonzoImportRecord o = e.value;
+      if (e.key == id ||
+          o.deleted ||
+          o.unsure ||
+          o.linkedApplePay ||
+          o.typedIn ||
+          o.pence == 0) continue;
+      final PaymentMatch? m = matcher.pair([
+        MonzoTransaction(
+            id: e.key, created: o.created, amountPence: o.pence,
+            currency: "GBP", description: o.merchant)
+      ], [
+        row
+      ])[e.key];
+      if (m == null || m.fit.rank == 7 || m.fit.rank == 8) continue;
+      if (bestMatch == null ||
+          m.fit.rank < bestMatch.fit.rank ||
+          m.fit.rank == bestMatch.fit.rank && m.gap < bestMatch.gap) {
+        best = e;
+        bestMatch = m;
+      }
+    }
+    if (best == null) return false;
+    final MonzoImportRecord o = best.value;
+    final LedgerTransaction? other = await ledger.find(o.pk);
+    if (other == null) return false;
+    final bool untouched = other.name.trim() == o.merchant.trim() &&
+        sameMinute(other.date, o.created);
+    // Ask first: if Kerb closes here, the question is only repeated.
+    if (bestMatch!.fit.unsure) {
+      await _flagMatch(best.key, o.merchant, o.pence, o.created, row);
+    }
+    o
+      ..pk = row.pk
+      ..linkedApplePay = r.linkedApplePay
+      ..typedIn = r.typedIn
+      ..keepCategory = r.keepCategory
+      ..categoryPk = row.categoryPk
+      ..unsure = bestMatch.fit.unsure;
+    r
+      ..pk = other.pk
+      ..linkedApplePay = false
+      ..typedIn = false
+      ..keepCategory = false
+      ..categoryPk = other.categoryPk
+      ..unsure = false;
+    await map.save(store);
+    // Kerb's own import, not changed since: it now stands for [r].
+    if (untouched) {
+      await ledger.relabel(other.pk, r.merchant, r.created.toLocal());
+    }
+    if (!o.unsure && o.linkedApplePay) {
+      final String? wallet = (await MonzoSyncState.load(store)).walletPk;
+      if (wallet != null) await ledger.moveToWallet(row.pk, wallet);
+    }
+    return true;
+  }
+
+  /// Gives a payment a row of its own. If Kerb was closed halfway through
+  /// last time, uses the row that was added then.
+  Future<void> _giveOwnRow(
+      String id, MonzoImportRecord r, MonzoImportMap map) async {
+    final MonzoSyncState state = await MonzoSyncState.load(store);
+    final Set<String> taken = map.linkedPks;
+    LedgerTransaction? row;
+    for (final LedgerTransaction x in await ledger.rowsBetween(
+        r.created.subtract(sameTapWindow), r.created.add(sameTapWindow))) {
+      if (x.kind == RowKind.monzo &&
+          !taken.contains(x.pk) &&
+          x.pence == r.pence &&
+          x.name.trim() == r.merchant.trim() &&
+          sameMinute(x.date, r.created)) row = x;
+    }
+    final Set<String> categories = {
+      for (final LedgerCategory c in await ledger.mainCategories()) c.pk
+    };
+    r
+      ..categoryPk = row?.categoryPk ??
+          (categories.contains(r.categoryPk)
+              ? r.categoryPk
+              : CashewDefaultCategory.shopping)
+      ..pk = row?.pk ??
+          await ledger.insertTransaction(
+            name: r.merchant,
+            amount: r.pence / 100,
+            date: r.created.toLocal(),
+            categoryPk: r.categoryPk,
+            walletPk: await ledger.ensureMonzoWallet(
+                knownWalletPk: state.walletPk),
+          )
+      ..linkedApplePay = false
+      ..typedIn = false
+      ..unsure = false
+      ..deleted = false
+      ..deletionKnown = false;
+    await map.save(store);
   }
 
   Future<void> _processPage(List<MonzoTransaction> page, _Context ctx) {
@@ -379,88 +582,39 @@ class MonzoSync {
       final MonzoImportMap map = await MonzoImportMap.load(store);
       final Set<String> linkedPks = map.linkedPks;
 
-      // One DB query per page for Apple Pay candidates.
+      // One DB query per page for rows these payments may already be.
       final List<MonzoTransaction> fresh = page
-          .where((t) => !map.records.containsKey(t.id))
+          .where((t) =>
+              !map.records.containsKey(t.id) &&
+              !isInternalMove(t, ctx.ownAccounts, ctx.ownUserId))
           .toList();
-      List<LedgerTransaction> applePay = const [];
-      Map<String, (LedgerTransaction, bool)> recognised = const {};
+      Map<String, PaymentMatch> matches = const {};
+      ctx.taps = await TapLog.load(store);
       if (fresh.isNotEmpty) {
         DateTime lo = fresh.first.created, hi = fresh.first.created;
         for (final MonzoTransaction t in fresh) {
           if (t.created.isBefore(lo)) lo = t.created;
           if (t.created.isAfter(hi)) hi = t.created;
         }
-        applePay = await ledger.applePayTransactionsBetween(
-          lo.subtract(defaultDedupeWindow),
-          hi.add(defaultDedupeWindow),
-        );
-        final List<LedgerTransaction> unmapped =
-            (await ledger.monzoTransactionsBetween(
-          lo.subtract(defaultDedupeWindow),
-          hi.add(defaultDedupeWindow),
-        ))
-                .where((r) => !linkedPks.contains(r.pk))
-                .toList();
-        recognised = _recognise(fresh, unmapped, ctx, hi);
+        matches = PaymentMatcher(
+          taps: ctx.taps,
+          cards: ctx.cards,
+          loose: (t) => ctx.recovering || ctx.unlinked(t),
+          since: ctx.since,
+          until: hi,
+        ).pair(fresh, [
+          for (final LedgerTransaction r in await ledger.rowsBetween(
+              lo.subtract(defaultDedupeWindow), hi.add(defaultDedupeWindow)))
+            if (!linkedPks.contains(r.pk)) r
+        ]);
       }
 
       for (final MonzoTransaction t in page) {
-        await _processOne(t, ctx, map, linkedPks, applePay, recognised[t.id]);
+        await _processOne(t, ctx, map, linkedPks, matches[t.id]);
       }
       await map.save(store);
       await ctx.state.save(store);
     });
-  }
-
-  /// Finds the rows in the app that [fresh] payments were imported as when
-  /// the import map has no record of them. True marks a match that isn't
-  /// certain. Exact matches are taken first, so a changed row can't claim
-  /// one that belongs to another payment.
-  Map<String, (LedgerTransaction, bool)> _recognise(
-      List<MonzoTransaction> fresh,
-      List<LedgerTransaction> rows,
-      _Context ctx,
-      DateTime pageEnd) {
-    final Map<String, (LedgerTransaction, bool)> found = {};
-    if (rows.isEmpty) return found;
-    final List<LedgerTransaction> free = List.of(rows);
-    void pass(bool Function(MonzoTransaction t, LedgerTransaction r) same,
-        {bool unsure = false}) {
-      for (final MonzoTransaction t in fresh) {
-        if (found.containsKey(t.id) ||
-            t.isDeclined ||
-            t.amountPence == 0 ||
-            isInternalMove(t, ctx.ownAccounts, ctx.ownUserId)) continue;
-        final int i = free.indexWhere((r) => same(t, r));
-        if (i >= 0) found[t.id] = (free.removeAt(i), unsure);
-      }
-    }
-
-    // To the minute: Cashew resets the seconds on balance corrections.
-    int minute(DateTime d) => d.millisecondsSinceEpoch ~/ 60000;
-    bool time(MonzoTransaction t, LedgerTransaction r) =>
-        minute(t.created) == minute(r.date);
-    bool name(MonzoTransaction t, LedgerTransaction r) =>
-        t.title.trim() == r.name.trim();
-
-    pass((t, r) => time(t, r) && r.pence == t.amountPence && name(t, r));
-    pass((t, r) => time(t, r) && r.pence == t.amountPence);
-    pass((t, r) => time(t, r) && name(t, r), unsure: true);
-    if (ctx.recovering) {
-      // Its date was changed in the app. Skip rows that belong to payments
-      // outside this page.
-      pass(
-          (t, r) =>
-              r.pence == t.amountPence &&
-              !r.date.isAfter(pageEnd) &&
-              (ctx.since == null || !r.date.isBefore(ctx.since!)) &&
-              r.date.toUtc().difference(t.created).abs() <=
-                  defaultDedupeWindow &&
-              merchantsSimilar(r.name, t.title),
-          unsure: true);
-    }
-    return found;
   }
 
   /// Sets a mapped payment's amount to [pence], unless he changed the amount
@@ -469,36 +623,129 @@ class MonzoSync {
       MonzoTransaction t, MonzoImportRecord known, int pence, _Context ctx) async {
     final LedgerTransaction? row = await ledger.find(known.pk);
     if (row == null) return; // deleted just now; the next sync records it
-    if (row.pence != known.pence) {
-      if (row.pence != pence) await _flagAmount(t, row, pence);
-      known.pence = pence;
+    if (known.verify) {
+      await _compareAmount(t, row, pence, ctx, known);
+    } else if (row.pence != known.pence || known.typedIn || known.unsure) {
+      if (row.pence != pence) await _flagAmount(t.id, row, pence);
     } else if (await ledger.updateAmount(known.pk, pence / 100)) {
-      known.pence = pence;
+      ctx.result.updated++;
+    }
+    known.pence = pence;
+  }
+
+  /// For a row from an older database, where the amount may be out of date or
+  /// his own. One saved after the payment settled is his. Otherwise Monzo's
+  /// is used, and he's told either way.
+  Future<void> _compareAmount(MonzoTransaction t, LedgerTransaction row,
+      int pence, _Context ctx, MonzoImportRecord known) async {
+    if (row.pence == pence) return;
+    final DateTime? saved = row.modified?.toUtc();
+    final bool his = known.typedIn ||
+        known.unsure ||
+        (saved != null &&
+            t.settled != null &&
+            saved.isAfter(t.settled!) &&
+            // A time in the future means the clock can't be trusted.
+            !saved.isAfter(ctx.now));
+    // Declined at the amount it was imported with: nothing of his to lose.
+    final bool plain = isVoid(t) && row.pence == t.amountPence;
+    if (!plain) await _flagAmount(t.id, row, pence, changed: !his);
+    if (!his && await ledger.updateAmount(row.pk, pence / 100)) {
       ctx.result.updated++;
     }
   }
 
-  Future<void> _flagAmount(
-          MonzoTransaction t, LedgerTransaction row, int pence) =>
-      _flag(
-          t.id,
-          "${_describe(row.name, row.pence, row.date)}: Monzo says "
-          "${formatGbp(pence.abs() / 100)}. Kerb kept the amount in the app.");
+  Future<void> _flagAmount(String id, LedgerTransaction row, int pence,
+          {bool changed = false}) =>
+      SyncReview.add(
+          store,
+          SyncReview(
+              id: id,
+              kind: ReviewKind.amount,
+              matchedTo: row.pk,
+              monzoPence: pence,
+              appPence: row.pence,
+              text: "${_describe(row.name, row.pence, row.date)}: Monzo says "
+                  "${formatGbp(pence.abs() / 100)}. "
+                  "${changed ? "Kerb now uses Monzo's amount." : "Kerb kept the amount in the app."}"));
+
+  /// Ties a payment to the row it already is.
+  Future<void> _adopt(
+      MonzoTransaction t, PaymentMatch m, _Context ctx, MonzoImportMap map) async {
+    final MonzoSyncResult r = ctx.result;
+    final LedgerTransaction row = m.row;
+    final bool tap = row.kind == RowKind.applePay;
+    final int pence = isVoid(t) ? 0 : t.amountPence;
+    final MonzoImportRecord record = MonzoImportRecord(
+      pk: row.pk,
+      categoryPk: row.categoryPk,
+      pence: pence,
+      created: t.created,
+      merchant: t.title,
+      sourceCategory: t.category,
+      settled: isVoid(t) || t.isSettled,
+      linkedApplePay: tap,
+      typedIn: row.kind == RowKind.manual,
+      unsure: m.fit.unsure,
+      // Not where Kerb would file it: he moved it, so leave it there.
+      keepCategory:
+          ctx.ownExternal.matches(t.title, isTransfer: isTransferLike(t)) &&
+              row.categoryPk != await ledger.ensureOwnTransferCategory(),
+    );
+    if (m.fit.unsure) {
+      await _flagMatch(t.id, t.title, t.amountPence, t.created, row);
+    } else if (row.pence != pence) {
+      final int? logged = ctx.taps[row.pk]?.pence;
+      if (logged != null && logged != row.pence) {
+        await _flagAmount(t.id, row, pence); // he changed the tap
+      } else if (logged != null || isVoid(t) && row.pence == t.amountPence) {
+        if (tap) await _flagAmount(t.id, row, pence, changed: true);
+        await ledger.updateAmount(row.pk, pence / 100);
+      } else if (ctx.unlinked(t)) {
+        await _compareAmount(t, row, pence, ctx, record);
+      } else {
+        await _flagAmount(t.id, row, pence);
+      }
+    }
+    if (tap && !m.fit.unsure) await ledger.moveToWallet(row.pk, ctx.walletPk);
+    map.records[t.id] = record;
+    if (tap) {
+      r.linked++;
+    } else {
+      ctx.state.importedCount++;
+      r.recognised++;
+    }
+  }
 
   Future<void> _processOne(
     MonzoTransaction t,
     _Context ctx,
     MonzoImportMap map,
     Set<String> linkedPks,
-    List<LedgerTransaction> applePay,
-    (LedgerTransaction, bool)? recognised,
+    PaymentMatch? match,
   ) async {
     final MonzoSyncResult r = ctx.result;
     final MonzoImportRecord? known = map.records[t.id];
-    if (t.isDeclined && known != null && !known.deleted) {
-      // Imported while pending. £0 rather than deleted, so nothing vanishes.
-      if (known.pence != 0) await _syncAmount(t, known, 0, ctx);
-      known.settled = true;
+    if (known != null && !known.deleted && !ctx.statement) {
+      final int pence = isVoid(t) ? 0 : t.amountPence;
+      // Declined since it was imported: £0 rather than deleted, so nothing
+      // vanishes.
+      if (known.verify || t.isDeclined && known.pence != 0) {
+        await _syncAmount(t, known, pence, ctx);
+        known.verify = false;
+      }
+      if (t.isDeclined) {
+        known.settled = true;
+        return;
+      }
+    }
+    if (known == null && match != null) {
+      await _adopt(t, match, ctx, map);
+      linkedPks.add(match.row.pk);
+      if (!ctx.statement &&
+          (ctx.state.lastTransactionAt?.isBefore(t.created) ?? true)) {
+        ctx.state.lastTransactionAt = t.created;
+      }
       return;
     }
     if (t.isDeclined || isInternalMove(t, ctx.ownAccounts, ctx.ownUserId)) {
@@ -532,83 +779,20 @@ class MonzoSync {
       return;
     }
 
-    if (recognised != null) {
-      final (LedgerTransaction row, bool unsure) = recognised;
-      // Not where Kerb would file it: he moved it, so leave it there.
-      final bool moved = ctx.ownExternal
-              .matches(t.title, isTransfer: isTransferLike(t)) &&
-          row.categoryPk != await ledger.ensureOwnTransferCategory();
+    if (ctx.maybeDeleted(t)) {
+      await _askToAdd(t.id, t.title, t.amountPence, t.created);
       map.records[t.id] = MonzoImportRecord(
-        pk: row.pk,
-        categoryPk: row.categoryPk,
+        pk: "",
+        categoryPk: await _categoryFor(t, ctx),
         pence: t.amountPence,
         created: t.created,
         merchant: t.title,
         sourceCategory: t.category,
         settled: t.isSettled,
-        keepCategory: moved,
+        deleted: true,
+        deletionKnown: true,
       );
-      linkedPks.add(row.pk);
-      ctx.state.importedCount++;
-      r.recognised++;
-      if (row.pence != t.amountPence) {
-        await _flagAmount(t, row, t.amountPence);
-      } else if (unsure) {
-        await _flagMatch(t, row);
-      }
-      return;
-    }
-
-    // Already logged by Apple Pay? Link instead of inserting.
-    final DedupeEntry incoming = DedupeEntry(
-      id: t.id,
-      amount: t.amount,
-      time: t.created,
-      merchant: t.title,
-      source: "monzo",
-    );
-    DedupeEntry tap(LedgerTransaction a) => DedupeEntry(
-          id: a.pk,
-          amount: a.amount,
-          time: a.date,
-          merchant: a.name,
-          source: "applePay",
-          otherCard: ctx.cards.isOther(a.card),
-        );
-    final Map<String, LedgerTransaction> byPk = {
-      for (final LedgerTransaction a in applePay)
-        if (!linkedPks.contains(a.pk)) a.pk: a,
-    };
-    DedupeEntry? dup = findDuplicate(incoming, byPk.values.map(tap));
-    // A tap he renamed, matched before the import map was lost.
-    final bool renamed = dup == null && ctx.recovering;
-    if (renamed) {
-      dup = byPk.values
-          .where((a) =>
-              a.pence == t.amountPence &&
-              a.date.toUtc().difference(t.created).abs() <= otherCardWindow)
-          .map(tap)
-          .firstOrNull;
-    }
-    if (dup != null) {
-      final LedgerTransaction existing = byPk[dup.id]!;
-      if (renamed || isUncertainMatch(incoming, dup)) {
-        await _flagMatch(t, existing);
-      } else {
-        await ledger.moveToWallet(existing.pk, ctx.walletPk);
-      }
-      map.records[t.id] = MonzoImportRecord(
-        pk: existing.pk,
-        categoryPk: existing.categoryPk,
-        pence: t.amountPence,
-        created: t.created,
-        merchant: t.title,
-        sourceCategory: t.category,
-        settled: t.isSettled,
-        linkedApplePay: true,
-      );
-      linkedPks.add(existing.pk);
-      r.linked++;
+      r.skipped++;
       return;
     }
 
@@ -637,12 +821,17 @@ class MonzoSync {
     r.inserted++;
   }
 
-  Future<void> _flagMatch(MonzoTransaction t, LedgerTransaction row) => _flag(
-      t.id,
-      "Monzo payment ${_describe(t.title, t.amountPence, t.created)} looks "
-      "like ${_describe(row.name, row.pence, row.date)} already in Kerb, so "
-      "it was counted once.",
-      matchedTo: row.pk);
+  Future<void> _flagMatch(String id, String name, int pence, DateTime created,
+          LedgerTransaction row) =>
+      SyncReview.add(
+          store,
+          SyncReview(
+              id: id,
+              kind: ReviewKind.match,
+              matchedTo: row.pk,
+              text: "Monzo payment ${_describe(name, pence, created)} looks "
+                  "like ${_describe(row.name, row.pence, row.date)} already in "
+                  "Kerb, so it was counted once."));
 
   /// A bank transfer rather than a card payment.
   static bool isTransferLike(MonzoTransaction t) =>
@@ -658,7 +847,11 @@ class MonzoSync {
       String? pk;
       int moved = 0;
       for (final MonzoImportRecord r in map.records.values) {
-        if (r.deleted || r.linkedApplePay || r.keepCategory) continue;
+        if (r.deleted ||
+            r.linkedApplePay ||
+            r.keepCategory ||
+            r.typedIn ||
+            r.unsure) continue;
         if (!own.matches(r.merchant,
             isTransfer: r.sourceCategory == "transfers")) continue;
         pk ??= await ledger.ensureOwnTransferCategory();
@@ -714,7 +907,8 @@ class MonzoSync {
       String? pk;
       int moved = 0;
       for (final MonzoImportRecord r in map.records.values) {
-        if (r.deleted || r.sourceCategory != "transfers") continue;
+        if (r.deleted || r.typedIn || r.unsure) continue;
+        if (r.sourceCategory != "transfers") continue;
         if (await categoriser.learnedCategoryPk(r.merchant) != null) continue;
         pk ??= await _transfersCategory(state);
         if (r.categoryPk == pk) continue;
@@ -813,6 +1007,8 @@ class _Context {
     this.ownExternal = const OwnAccounts(),
     this.recovering = false,
     this.cards = const MonzoCards(),
+    required this.now,
+    this.deletedUntil,
   });
 
   final String accountId;
@@ -828,6 +1024,27 @@ class _Context {
   /// The import map may be missing payments that are in the app.
   final bool recovering;
   final MonzoCards cards;
+
+  final DateTime now;
+
+  /// See _unexplainedDeletion.
+  final DateTime? deletedUntil;
+
+  /// Apple Pay taps as they were logged, by transactionPk.
+  Map<String, LoggedTap> taps = const {};
+
+  /// From before a restore that lost the links.
+  bool unlinked(MonzoTransaction t) =>
+      state.unlinkedUntil != null && !t.created.isAfter(state.unlinkedUntil!);
+
+  /// Missing from a restored database that covers its date, and something
+  /// was deleted there after it was made.
+  bool maybeDeleted(MonzoTransaction t) =>
+      unlinked(t) &&
+      deletedUntil != null &&
+      !deletedUntil!.isBefore(t.created) &&
+      state.unlinkedFrom != null &&
+      !t.created.isBefore(state.unlinkedFrom!);
 
   /// Start of the range being fetched (null = from the beginning).
   DateTime? since;

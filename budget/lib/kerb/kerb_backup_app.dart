@@ -4,6 +4,7 @@
 import 'package:budget/database/tables.dart';
 import 'package:budget/kerb/kerb_backup.dart';
 import 'package:budget/kerb/kerb_store.dart';
+import 'package:budget/kerb/shortcuts/apple_pay_app.dart';
 import 'package:budget/struct/databaseGlobal.dart';
 import 'package:flutter/foundation.dart';
 
@@ -24,11 +25,15 @@ Future<void> kerbFinishRestore() async {
     final AppSetting? row = await (database.select(database.appSettings)
           ..where((s) => s.settingsPk.equals(kerbSettingsPk)))
         .getSingleOrNull();
-    await applyKerbState(store, row?.settingsJSON);
+    if (!await applyKerbState(store, row?.settingsJSON)) {
+      await kerbMarkRestoredWithoutState(store);
+    }
     await kerbClearRestorePending(store);
   } catch (e) {
     // An unreadable database: Cashew asks for another backup. Until then the
     // restore stays pending, so nothing syncs against it.
     debugPrint("Kerb: restore not finished: ${e.runtimeType}");
+    return;
   }
+  await kerbLogDeferredTaps();
 }

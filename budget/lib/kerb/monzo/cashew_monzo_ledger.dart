@@ -1,6 +1,8 @@
 // Kerb: MonzoLedger backed by Cashew's drift database (global `database`).
 // Writes go to the local app database only; nothing here talks to Monzo.
 
+import 'dart:convert';
+
 import 'package:budget/database/tables.dart';
 import 'package:budget/kerb/monzo/monzo_ledger.dart';
 import 'package:budget/kerb/shortcuts/apple_pay_card.dart';
@@ -162,24 +164,49 @@ class CashewMonzoLedger implements MonzoLedger {
   }
 
   @override
-  Future<List<LedgerTransaction>> applePayTransactionsBetween(
-          DateTime start, DateTime end) =>
-      _addedBy(MethodAdded.applePay, start, end);
-
-  @override
-  Future<List<LedgerTransaction>> monzoTransactionsBetween(
-          DateTime start, DateTime end) =>
-      _addedBy(MethodAdded.monzo, start, end);
-
-  static Future<List<LedgerTransaction>> _addedBy(
-      MethodAdded method, DateTime start, DateTime end) async {
+  Future<List<LedgerTransaction>> rowsBetween(
+      DateTime start, DateTime end) async {
+    final Set<String> pounds = {
+      for (final TransactionWallet w in await database.getAllWallets())
+        if ((w.currency ?? "gbp") == "gbp") w.walletPk
+    };
     final List<Transaction> rows = await (database.select(database.transactions)
           ..where((t) =>
-              t.methodAdded.equalsValue(method) &
               t.dateCreated.isBetweenValues(start.toLocal(), end.toLocal())))
         .get();
-    return rows.map(_toLedger).toList();
+    return [
+      for (final Transaction t in rows)
+        if (_kind(t) != RowKind.manual ||
+            // Not planned payments, loans, corrections or other currencies.
+            (t.paid &&
+                t.type != TransactionSpecialType.credit &&
+                t.type != TransactionSpecialType.debt &&
+                t.categoryFk != "0" &&
+                t.methodAdded != MethodAdded.preview &&
+                pounds.contains(t.walletFk)))
+          _toLedger(t)
+    ];
   }
+
+  @override
+  Future<void> relabel(String pk, String name, DateTime date) async {
+    final Transaction? t = await database.tryGetTransactionFromPk(pk);
+    if (t == null) return;
+    await database.createOrUpdateTransaction(
+      t.copyWith(name: name, dateCreated: date),
+      originalTransaction: t,
+      updateSharedEntry: false,
+    );
+  }
+
+  @override
+  Future<DateTime?> firstImportDate() async =>
+      (await (database.select(database.transactions)
+                ..where((t) => t.methodAdded.equalsValue(MethodAdded.monzo))
+                ..orderBy([(t) => OrderingTerm.asc(t.dateCreated)])
+                ..limit(1))
+              .getSingleOrNull())
+          ?.dateCreated;
 
   @override
   Future<LedgerTransaction?> find(String pk) async {
@@ -187,15 +214,39 @@ class CashewMonzoLedger implements MonzoLedger {
     return t == null ? null : _toLedger(t);
   }
 
+  /// Cashew's own list of the last 50 deletions. It's kept outside the
+  /// database, so unlike the log it survives restoring an older backup.
+  static Set<String> _recentlyDeleted() {
+    try {
+      final dynamic list = jsonDecode(
+          sharedPreferences.getString("recentlyDeletedTransactions") ?? "[]");
+      return {for (final dynamic e in list as List) "${(e as Map)["key"]}"};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Future<List<DeleteLog>> _deletions() async => [
+        for (final DeleteLog log in await database.getAllDeleteLogs())
+          if (log.type == DeleteLogType.Transaction) log
+      ];
+
   @override
-  Future<Set<String>> deletedInApp(Iterable<String> pks) async {
-    final Set<String> wanted = pks.toSet();
-    return {
-      for (final DeleteLog log in await database.getAllDeleteLogs())
-        if (log.type == DeleteLogType.Transaction &&
-            wanted.contains(log.entryPk))
-          log.entryPk
-    };
+  Future<Set<String>> deletedInApp(Iterable<String> pks) async => {
+        ..._recentlyDeleted(),
+        for (final DeleteLog log in await _deletions()) log.entryPk
+      }.intersection(pks.toSet());
+
+  @override
+  Future<bool> deletionsForgotten() async => _recentlyDeleted().length >= 50;
+
+  @override
+  Future<DateTime?> lastDeletionExcept(Set<String> known) async {
+    final List<DateTime> times = [
+      for (final DeleteLog log in await _deletions())
+        if (!known.contains(log.entryPk)) log.dateTimeModified
+    ]..sort();
+    return times.lastOrNull;
   }
 
   @override
@@ -214,6 +265,12 @@ class CashewMonzoLedger implements MonzoLedger {
     return result;
   }
 
+  static RowKind _kind(Transaction t) => switch (t.methodAdded) {
+        MethodAdded.monzo => RowKind.monzo,
+        MethodAdded.applePay => RowKind.applePay,
+        _ => RowKind.manual,
+      };
+
   static LedgerTransaction _toLedger(Transaction t) => LedgerTransaction(
         pk: t.transactionPk,
         name: t.name,
@@ -222,5 +279,7 @@ class CashewMonzoLedger implements MonzoLedger {
         categoryPk: t.categoryFk,
         walletPk: t.walletFk,
         card: cardFromNote(t.note),
+        kind: _kind(t),
+        modified: t.dateTimeModified,
       );
 }

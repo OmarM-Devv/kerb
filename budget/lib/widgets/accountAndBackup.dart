@@ -348,6 +348,7 @@ Future forceDeleteDB() async {
     final dbFolder = await getApplicationDocumentsDirectory();
     final dbFile = File(p.join(dbFolder.path, 'db.sqlite'));
     await dbFile.delete();
+    await discardRestoredDB(); // Kerb: or it would come back on next launch
   }
 }
 

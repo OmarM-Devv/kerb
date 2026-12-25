@@ -12,9 +12,8 @@
 //      the Apple Pay tap, but this tolerates a phone that was offline);
 //   3. a "similar" merchant (see [merchantsSimilar]), or either side having no
 //      merchant at all.
-// An Apple Pay tap made with another bank's card is held to a much stricter
-// rule ([DedupeEntry.otherCard]). Matches that could still be wrong are
-// spotted by [isUncertainMatch], so callers can flag them for review.
+// [fitTap] is the fuller rule for an Apple Pay tap against a Monzo payment. It
+// also says when a match could be wrong, so callers can flag it for review.
 // Each existing entry can absorb at most one incoming entry, and the closest
 // in time wins.
 
@@ -25,7 +24,6 @@ class DedupeEntry {
     required this.time,
     required this.merchant,
     required this.source,
-    this.otherCard = false,
   });
 
   /// Stable id: transactionPk in the app DB, or Monzo transaction id.
@@ -39,20 +37,59 @@ class DedupeEntry {
   /// "applePay", "monzo", "manual" ...
   final String source;
 
-  /// An Apple Pay tap whose card doesn't look like Monzo's. It only matches
-  /// Monzo when both name the merchant and are seconds apart.
-  final bool otherCard;
-
   int get pence => (amount * 100).round();
 }
 
 const Duration defaultDedupeWindow = Duration(hours: 36);
 
-/// Monzo's `created` is normally within seconds of the tap.
-const Duration otherCardWindow = Duration(minutes: 2);
+/// Monzo's `created` is normally a few seconds from the tap.
+const Duration instantWindow = Duration(seconds: 15);
+const Duration sameTapWindow = Duration(minutes: 2);
 
 /// Beyond this, "same amount but no merchant" may well be another payment.
 const Duration blankMerchantCertainWindow = Duration(minutes: 10);
+
+/// How well two records fit: the lowest [rank] is best. [unsure] means they
+/// could be different payments, so counting them once must be flagged.
+typedef Fit = ({int rank, bool unsure});
+
+/// Whether an Apple Pay tap and a Monzo payment are the same purchase, or null
+/// if not. [otherCard]: Wallet's name for the card doesn't mention Monzo. That
+/// may only be how the card is named, so a near match still counts once, but
+/// is always flagged.
+Fit? fitTap({
+  required bool sameAmount,
+  required String tapMerchant,
+  required String paymentMerchant,
+  required Duration gap,
+  required bool otherCard,
+}) {
+  final bool blank = normaliseMerchant(tapMerchant).isEmpty ||
+      normaliseMerchant(paymentMerchant).isEmpty;
+  final bool similar =
+      !blank && merchantsSimilar(tapMerchant, paymentMerchant);
+  if (otherCard) {
+    if (!sameAmount) return null;
+    if (gap <= sameTapWindow) return (rank: similar ? 4 : 5, unsure: true);
+    return similar && gap <= blankMerchantCertainWindow
+        ? (rank: 6, unsure: true)
+        : null;
+  }
+  if (!sameAmount) {
+    // Changed in the app, or settled at another amount (fuel, hotels).
+    if (similar && gap <= sameTapWindow) return (rank: 7, unsure: false);
+    return gap <= instantWindow ? (rank: 8, unsure: true) : null;
+  }
+  if (gap <= instantWindow || similar && gap <= sameTapWindow) {
+    return (rank: 2, unsure: false);
+  }
+  if (gap <= sameTapWindow) return (rank: 3, unsure: !blank);
+  if (gap > defaultDedupeWindow) return null;
+  if (similar) return (rank: 5, unsure: false);
+  return blank
+      ? (rank: 9, unsure: gap > blankMerchantCertainWindow)
+      : null;
+}
 
 /// Returns the existing entry that [incoming] duplicates, or null.
 /// Entries from the same [DedupeEntry.source] as [incoming] are ignored
@@ -72,8 +109,6 @@ DedupeEntry? findDuplicate(
     final Duration gap = e.time.toUtc().difference(incoming.time.toUtc()).abs();
     if (gap > window) continue;
     if (!merchantsSimilar(e.merchant, incoming.merchant)) continue;
-    if ((e.otherCard || incoming.otherCard) &&
-        (gap > otherCardWindow || _oneIsBlank(e, incoming))) continue;
     if (bestGap == null || gap < bestGap) {
       best = e;
       bestGap = gap;
@@ -81,19 +116,6 @@ DedupeEntry? findDuplicate(
   }
   return best;
 }
-
-bool _oneIsBlank(DedupeEntry a, DedupeEntry b) =>
-    normaliseMerchant(a.merchant).isEmpty ||
-    normaliseMerchant(b.merchant).isEmpty;
-
-/// True when a [findDuplicate] match is a best guess: another bank's card, or
-/// no merchant to compare and not close in time.
-bool isUncertainMatch(DedupeEntry a, DedupeEntry b) =>
-    a.otherCard ||
-    b.otherCard ||
-    (_oneIsBlank(a, b) &&
-        a.time.toUtc().difference(b.time.toUtc()).abs() >
-            blankMerchantCertainWindow);
 
 /// Lower-cases, strips punctuation, card-processor prefixes and
 /// location/store-number noise: "SQ *COSTA COFFEE #1234 LONDON" -> "costa coffee".

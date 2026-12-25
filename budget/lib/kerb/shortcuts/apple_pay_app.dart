@@ -149,12 +149,16 @@ Future<void> kerbHandleApplePayLink(Uri uri) async {
   await kerbApplePayLogger.logParsed(applePayEventFromUri(uri, DateTime.now()));
 }
 
+/// Taps that came by link between restoring a backup and reopening Kerb.
+Future<void> kerbLogDeferredTaps() => kerbApplePayLogger.logDeferred();
+
 /// Logs everything the App Intent queued while Kerb was closed. Runs on app
 /// open and every resume (kerb_startup section 1). Each payment leaves the
 /// queue only once it's saved.
 Future<void> kerbDrainApplePayQueue() async {
   // The old database is about to be replaced: keep the taps for the new one.
   if (await kerbRestorePending(KerbStore.instance)) return;
+  await kerbLogDeferredTaps();
   final List<Map<dynamic, dynamic>> items = await pendingApplePay();
   if (items.isEmpty) return;
   await _prepareAllowance();
