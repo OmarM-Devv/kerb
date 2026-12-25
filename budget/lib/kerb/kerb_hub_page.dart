@@ -198,7 +198,12 @@ class _HubState extends State<KerbHubPage> {
           title: "Kerb",
           expandedHeight: 56,
           backButton: false,
-          textColor: c.ink,
+          // Lines the title up with the cards; the framework sets it further in.
+          titleWidget: Transform.translate(
+            offset: const Offset(-6, 0),
+            child: KerbText("Kerb", 22, 28,
+                bold: true, color: c.ink, scaler: TextScaler.noScaling),
+          ),
           backgroundColor: c.page,
           appBarBackgroundColor: c.page,
           appBarBackgroundColorStart: c.page,
