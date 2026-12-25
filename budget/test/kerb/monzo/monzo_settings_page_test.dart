@@ -64,7 +64,12 @@ void main() {
       (tester) async {
     final MonzoTestRig rig = MonzoTestRig();
     await SyncReview.add(rig.store,
-        const SyncReview(id: 'tx_1', text: 'Fake doubt', matchedTo: 'pk'));
+        const SyncReview(
+            id: 'tx_1',
+            text: 'Fake doubt',
+            kind: ReviewKind.match,
+            matchedTo: 'pk'));
+    expect(syncReviewsWaiting.value, 1);
     await tester.pumpWidget(host(rig.service()));
     await tester.pumpAndSettle();
     expect(find.text('Fake doubt'), findsOneWidget);
@@ -73,6 +78,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Fake doubt'), findsNothing);
     expect(await SyncReview.load(rig.store), isEmpty);
+    expect(syncReviewsWaiting.value, 0);
   });
 
   testWidgets('connected: shows account, balance, Sync now and Disconnect',
@@ -105,7 +111,7 @@ void main() {
 
     await tester.ensureVisible(find.byKey(const Key('monzo-sync')));
     await tester.tap(find.byKey(const Key('monzo-sync')));
-    for (int i = 0; i < 10; i++) {
+    for (int i = 0; i < 40; i++) {
       await tester.pump();
     }
     expect(find.text('Imported: 43 transactions'), findsOneWidget);

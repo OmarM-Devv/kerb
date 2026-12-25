@@ -23,6 +23,8 @@ class MonzoSyncState {
     this.transfersCategoryPk,
     this.transfersMigrated = false,
     this.lastError,
+    this.unlinkedFrom,
+    this.unlinkedUntil,
   });
 
   static const String storeKey = "monzo.state";
@@ -58,6 +60,11 @@ class MonzoSyncState {
   /// Short, non-sensitive description of the last failure.
   String? lastError;
 
+  /// A database was restored without the import map that belongs to it.
+  /// Payments made between these times may be in the app without a link, out
+  /// of date, or missing because he had deleted them.
+  DateTime? unlinkedFrom, unlinkedUntil;
+
   static Future<MonzoSyncState> load(KerbStore store) async {
     final Map<String, dynamic> j = await store.getJson(storeKey) ?? const {};
     return MonzoSyncState(
@@ -74,6 +81,8 @@ class MonzoSyncState {
       transfersCategoryPk: j["transfersCategoryPk"] as String?,
       transfersMigrated: j["transfersMigrated"] == true,
       lastError: j["lastError"] as String?,
+      unlinkedFrom: _time(j["unlinkedFrom"]),
+      unlinkedUntil: _time(j["unlinkedUntil"]),
     );
   }
 
@@ -94,6 +103,10 @@ class MonzoSyncState {
           "transfersCategoryPk": transfersCategoryPk,
         if (transfersMigrated) "transfersMigrated": true,
         if (lastError != null) "lastError": lastError,
+        if (unlinkedFrom != null)
+          "unlinkedFrom": unlinkedFrom!.toUtc().toIso8601String(),
+        if (unlinkedUntil != null)
+          "unlinkedUntil": unlinkedUntil!.toUtc().toIso8601String(),
       });
 }
 
@@ -111,6 +124,10 @@ class MonzoImportRecord {
     this.claimedByApplePay = false,
     this.deleted = false,
     this.keepCategory = false,
+    this.deletionKnown = false,
+    this.typedIn = false,
+    this.unsure = false,
+    this.verify = false,
   });
 
   /// App transactionPk.
@@ -138,6 +155,19 @@ class MonzoImportRecord {
   /// not move it back.
   bool keepCategory;
 
+  /// [deleted] is certain: the app recorded it, or he was asked. Older builds
+  /// also set [deleted] on payments a restored backup simply lacked.
+  bool deletionKnown;
+
+  /// The row is one he typed in himself, so Kerb never changes it.
+  bool typedIn;
+
+  /// Counted as the row it looks like, but he hasn't said it's the same.
+  bool unsure;
+
+  /// The row came from an older database: compare it with Monzo once.
+  bool verify;
+
   Map<String, dynamic> toJson() => {
         "pk": pk,
         "c": categoryPk,
@@ -150,6 +180,10 @@ class MonzoImportRecord {
         if (claimedByApplePay) "a": 1,
         if (deleted) "d": 1,
         if (keepCategory) "k": 1,
+        if (deletionKnown) "x": 1,
+        if (typedIn) "h": 1,
+        if (unsure) "u": 1,
+        if (verify) "v": 1,
       };
 
   static MonzoImportRecord? fromJson(dynamic j) {
@@ -168,6 +202,10 @@ class MonzoImportRecord {
       claimedByApplePay: j["a"] == 1,
       deleted: j["d"] == 1,
       keepCategory: j["k"] == 1,
+      deletionKnown: j["x"] == 1,
+      typedIn: j["h"] == 1,
+      unsure: j["u"] == 1,
+      verify: j["v"] == 1,
     );
   }
 }

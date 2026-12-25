@@ -203,9 +203,9 @@ class _MonzoSettingsBodyState extends State<MonzoSettingsBody> {
                             await _service.confirmReview(r);
                             await _loadReviews();
                           }),
-                  child: Text(r.matchedTo == null ? "Done" : "Same payment"),
+                  child: Text(r.yes),
                 ),
-                if (r.matchedTo != null)
+                if (r.no case final String no)
                   TextButton(
                     key: Key("monzo-review-split-${r.id}"),
                     onPressed: _busy
@@ -214,7 +214,7 @@ class _MonzoSettingsBodyState extends State<MonzoSettingsBody> {
                               await _service.splitReview(r);
                               await _loadReviews();
                             }),
-                    child: const Text("Separate payment"),
+                    child: Text(no),
                   ),
               ]),
             ],

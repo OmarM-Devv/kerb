@@ -7,22 +7,18 @@
 //     payment -> the Apple Pay feature calls [monzoAlreadyHasMatch] and skips
 //     inserting when it returns true.
 
-import 'dart:async';
-
 import 'package:budget/kerb/dedupe/dedupe.dart';
 import 'package:budget/kerb/kerb_store.dart';
 import 'package:budget/kerb/monzo/monzo_state.dart';
+import 'package:budget/kerb/task_lock.dart';
 
-Future<void> _tail = Future<void>.value();
+final TaskLock _lock = TaskLock();
 
-/// Serialises read-modify-write of the Monzo import map (KerbStore
-/// "monzo.imports") between sync and [monzoAlreadyHasMatch].
-Future<T> withMonzoImportsLock<T>(Future<T> Function() body) {
-  final Completer<void> done = Completer<void>();
-  final Future<void> previous = _tail;
-  _tail = done.future;
-  return previous.then((_) => body()).whenComplete(done.complete);
-}
+/// One at a time: anything that adds payments or changes the Monzo import map
+/// (KerbStore "monzo.imports"). Used by sync, the review list and Apple Pay
+/// taps, so none misses what another is adding.
+Future<T> withMonzoImportsLock<T>(Future<T> Function() body) =>
+    _lock.run(body);
 
 /// Returns the app transactionPk of an already-imported Monzo transaction
 /// that [applePayEntry] duplicates (same amount to the penny, within the

@@ -109,32 +109,26 @@ void main() {
     test('a row he edited is kept as he left it, and doubts are flagged',
         () async {
       final DateTime when = now.subtract(const Duration(days: 10));
-      LedgerTransaction copy(LedgerTransaction t,
-              {String? name, double? amount, DateTime? date, String? cat}) =>
-          LedgerTransaction(
-              pk: t.pk,
-              name: name ?? t.name,
-              amount: amount ?? t.amount,
-              date: date ?? t.date,
-              categoryPk: cat ?? t.categoryPk,
-              walletPk: t.walletPk);
       rig.fake.addTx(fakeTx('tx_1', when, -2000, merchant: 'Fake Shop'));
       await rig.sync.run();
 
       // Renamed, and seconds reset as Cashew does: still certain.
-      await editAndLoseMap((t) => copy(t,
+      await editAndLoseMap((t) => t.copyWith(
           name: 'My name', date: when.add(const Duration(seconds: 31))));
       expect(rig.ledger.transactions.values.single.name, 'My name');
       expect(await SyncReview.load(rig.store), isEmpty);
 
-      // Amount changed: kept, flagged.
-      await editAndLoseMap((t) => copy(t, name: 'Fake Shop', amount: -10));
+      // Amount changed after it settled, so it's his: kept, flagged.
+      await editAndLoseMap((t) => t.copyWith(
+          name: 'Fake Shop',
+          amount: -10,
+          modified: now.subtract(const Duration(days: 2))));
       expect(rig.ledger.transactions.values.single.amount, -10);
       expect((await SyncReview.load(rig.store)).single.text,
           allOf(contains('£10.00'), contains('£20.00')));
 
       // Date changed: matched on a best guess, flagged.
-      await editAndLoseMap((t) => copy(t,
+      await editAndLoseMap((t) => t.copyWith(
           amount: -20, date: when.subtract(const Duration(hours: 5))));
       expect(rig.ledger.transactions, hasLength(1));
       final SyncReview review = (await SyncReview.load(rig.store)).single;
@@ -161,7 +155,8 @@ void main() {
           merchant: 'Fake Noodles'));
       await rig.sync.run();
       expect(rig.ledger.transactions.keys, ['ap']);
-      expect((await SyncReview.load(rig.store)).single.matchedTo, 'ap');
+      expect((await map()).records['tx_l']!.pk, 'ap');
+      expect(rig.ledger.transactions['ap']!.name, 'Lunch with Sam');
     });
 
     test('two real payments of the same amount both survive', () async {

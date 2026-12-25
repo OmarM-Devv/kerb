@@ -24,7 +24,9 @@ Future<void> kerbFinishRestore() async {
     final AppSetting? row = await (database.select(database.appSettings)
           ..where((s) => s.settingsPk.equals(kerbSettingsPk)))
         .getSingleOrNull();
-    await applyKerbState(store, row?.settingsJSON);
+    if (!await applyKerbState(store, row?.settingsJSON)) {
+      await kerbMarkRestoredWithoutState(store);
+    }
     await kerbClearRestorePending(store);
   } catch (e) {
     // An unreadable database: Cashew asks for another backup. Until then the

@@ -20,8 +20,14 @@ const int kerbSettingsPk = 1;
 
 const String _pendingKey = "restore.pending";
 
+const String _withoutStateKey = "restore.withoutState";
+
 /// Only true of this phone right now: neither saved nor overwritten.
-const Set<String> _deviceOnly = {_pendingKey, LastBalance.storeKey};
+const Set<String> _deviceOnly = {
+  _pendingKey,
+  _withoutStateKey,
+  LastBalance.storeKey,
+};
 
 final RegExp _secretKey =
     RegExp("secret|token|password", caseSensitive: false);
@@ -39,6 +45,20 @@ Future<void> kerbMarkRestorePending(KerbStore store) =>
 
 Future<void> kerbClearRestorePending(KerbStore store) =>
     store.setString(_pendingKey, null);
+
+/// The restored backup had no Kerb data, so what Kerb remembers about Monzo
+/// payments describes another database. Cleared once sync has checked it.
+Future<bool> kerbRestoredWithoutState(KerbStore store) async =>
+    await store.getString(_withoutStateKey) != null;
+
+Future<void> kerbMarkRestoredWithoutState(KerbStore store) =>
+    store.setString(_withoutStateKey, "1");
+
+Future<void> kerbForgetRestoredWithoutState(KerbStore store) async {
+  if (await kerbRestoredWithoutState(store)) {
+    await store.setString(_withoutStateKey, null);
+  }
+}
 
 Future<String> encodeKerbState(KerbStore store) async => jsonEncode({
       "kerb": 1,
