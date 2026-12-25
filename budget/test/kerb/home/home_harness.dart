@@ -120,12 +120,14 @@ class FakeHome extends StatefulWidget {
       this.summary,
       this.monzo,
       this.billsShort = false,
+      this.toCheck,
       this.opened});
 
   final List<Entry> entries;
   final bool loaded, billsShort;
   final HomeSummaryData? summary;
   final MonzoStatus? monzo;
+  final ValueNotifier<int>? toCheck;
   final void Function(String page)? opened;
 
   @override
@@ -189,6 +191,7 @@ class FakeHomeState extends State<FakeHome> {
                 data: widget.summary ?? budget(),
                 onOpenPayday: open('payday'),
                 onOpenCaps: open('caps')),
+            toCheck: widget.toCheck,
             plans: [
               FoodRow(
                   food: FoodWeek([want(16, 'Daily Grind', 3100)], rules, now,
@@ -202,10 +205,13 @@ class FakeHomeState extends State<FakeHome> {
             ],
             fund: const KerbCardTheme(child: FundCard(fund: null)),
             bills: const KerbCardTheme(child: BillsCard(plan: null)),
-            settings: const [SizedBox(height: 56, child: Text('settings rows'))],
+            settings: const [
+              SizedBox(height: 56, child: Text('settings rows'))
+            ],
             onReview: open('review'),
             onConnect: open('connect'),
             onUpdate: open('update'),
+            onCheck: open('check'),
             onSeeAll: open('payments'),
           ),
           const SizedBox(height: 90),

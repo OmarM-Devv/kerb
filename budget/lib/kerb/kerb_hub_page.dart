@@ -32,6 +32,7 @@ import 'package:budget/struct/settings.dart';
 import 'package:budget/widgets/framework/pageFramework.dart';
 import 'package:budget/widgets/navigationFramework.dart';
 import 'package:budget/widgets/settingsContainers.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 const String _seedStepKey = 'theme.seed.v1';
@@ -47,6 +48,10 @@ Future<void> updateSeedOnce(KerbStore store, Object? saved,
   if (saved == oldSeed) await apply(newSeed);
   await store.setString(_seedStepKey, 'done');
 }
+
+/// Payments the bank sync wants a second look at. Nothing counts them yet, so
+/// the row stays hidden: point this at the sync's own count to turn it on.
+final ValueListenable<int> paymentsToCheck = ValueNotifier<int>(0);
 
 /// One question per app open, so this lives as long as the app does.
 final AskSession _ask = AskSession(glance.choose);
@@ -229,6 +234,7 @@ class _HubState extends State<KerbHubPage> {
                   : (e) => kindOf(e, choices, food.rules),
               billsShort: savings.shortfall != null,
               safeToSpend: const KerbHomeSummary(),
+              toCheck: paymentsToCheck,
               plans: [
                 if (food != null)
                   FoodRow(
@@ -243,6 +249,7 @@ class _HubState extends State<KerbHubPage> {
               onReview: () => pushRoute(context, const ReviewPage()),
               onConnect: () => pushRoute(context, const MonzoSettingsPage()),
               onUpdate: monzoService.syncNow,
+              onCheck: () => pushRoute(context, const MonzoSettingsPage()),
               onSeeAll: () => PageNavigationFramework.changePage(context, 1,
                   switchNavbar: true),
             ),

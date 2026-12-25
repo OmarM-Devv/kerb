@@ -229,19 +229,19 @@ class KerbMoreRow extends StatelessWidget {
   }
 }
 
-/// A row in Plans that opens a page.
+/// A row that opens a page, with an optional second line and value.
 class KerbPlanRow extends StatelessWidget {
   const KerbPlanRow(
       {super.key,
       required this.title,
-      required this.detail,
+      this.detail,
       this.value,
       this.alert = false,
       this.first = false,
       this.onTap});
 
-  final String title, detail;
-  final String? value;
+  final String title;
+  final String? detail, value;
 
   /// Over the limit: the value turns rose.
   final bool alert, first;
@@ -273,7 +273,8 @@ class KerbPlanRow extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       KerbText(title, 16, 21),
-                      KerbText(detail, 13, 17, color: c.ink2),
+                      if (detail != null)
+                        KerbText(detail!, 13, 17, color: c.ink2),
                       if (large && amount != null) amount,
                     ]),
               ),

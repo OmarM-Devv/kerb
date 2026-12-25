@@ -44,8 +44,8 @@ void main() {
       expect(find.text('Since 28 Nov'), findsOneWidget);
       expect(find.text('Updated 09:14'), findsOneWidget);
       expect(find.text('£186.40'), findsOneWidget);
-      expect(find.text('£32 more than at this point last period'),
-          findsOneWidget);
+      expect(
+          find.text('£32 more than at this point last period'), findsOneWidget);
       expect(find.text('7 payments'), findsOneWidget);
       expect(find.text('4 more wants'), findsOneWidget);
       expect(find.text('£24.10'), findsOneWidget);
@@ -134,7 +134,8 @@ void main() {
 
     testWidgets('things to press are at least 44 tall', (tester) async {
       await pumpHome(tester, FakeHome(entries: usual()));
-      for (final InkWell w in tester.widgetList<InkWell>(find.byType(InkWell))) {
+      for (final InkWell w
+          in tester.widgetList<InkWell>(find.byType(InkWell))) {
         if (w.onTap == null) continue;
         final Size size = tester.getSize(find.byWidget(w));
         expect(size.height, greaterThanOrEqualTo(44));
@@ -241,8 +242,7 @@ void main() {
       expect(homeUpdatedText(at(lateYesterday), now), 'Updated Mon 15 Dec');
       expect(homeIsStale(at(DateTime(2025, 12, 15, 9)), now), isTrue);
       expect(homeIsStale(at(null), now), isTrue);
-      expect(
-          homeIsStale(at(DateTime(2025, 12, 1), MonzoPhase.syncing), now),
+      expect(homeIsStale(at(DateTime(2025, 12, 1), MonzoPhase.syncing), now),
           isFalse);
       expect(homeUpdatedText(at(null, MonzoPhase.notSetUp), now), isNull);
       expect(homeUpdatedText(at(now, MonzoPhase.syncing), now), 'Updating');
@@ -312,16 +312,16 @@ void main() {
 
     testWidgets('overspent turns only the safe to spend card rose',
         (tester) async {
-      await pumpHome(tester,
-          FakeHome(entries: usual(), summary: budget(spent: 1084.20)));
-      expect(find.text('Over budget by £84.20 this pay period'),
-          findsOneWidget);
+      await pumpHome(
+          tester, FakeHome(entries: usual(), summary: budget(spent: 1084.20)));
+      expect(
+          find.text('Over budget by £84.20 this pay period'), findsOneWidget);
       Color? card(Finder of) => tester
           .widget<Material>(
               find.ancestor(of: of, matching: find.byType(Material)).first)
           .color;
-      expect(card(find.text('Safe to spend today')),
-          KerbColors.light.alertTint);
+      expect(
+          card(find.text('Safe to spend today')), KerbColors.light.alertTint);
       expect(card(find.text('Spent on wants')), KerbColors.light.card);
     });
 
@@ -349,12 +349,40 @@ void main() {
       expect(opened, ['caps']);
     });
 
+    testWidgets('payments to check: one row under safe to spend, none at zero',
+        (tester) async {
+      final ValueNotifier<int> toCheck = ValueNotifier(0);
+      addTearDown(toCheck.dispose);
+      final List<String> opened = [];
+      await pumpHome(tester,
+          FakeHome(entries: usual(), toCheck: toCheck, opened: opened.add));
+      expect(find.textContaining('to check'), findsNothing);
+      final double question = top(tester, find.byType(AskCard));
+
+      toCheck.value = 2;
+      await tester.pump();
+      final Finder row = find.text('2 payments to check');
+      expect(top(tester, row),
+          greaterThan(top(tester, find.text('Safe to spend today'))));
+      expect(top(tester, row), lessThan(top(tester, find.byType(AskCard))));
+      await tester.tap(row);
+      expect(opened, ['check']);
+
+      toCheck.value = 1;
+      await tester.pump();
+      expect(find.text('1 payment to check'), findsOneWidget);
+      toCheck.value = 0;
+      await tester.pump();
+      expect(find.textContaining('to check'), findsNothing);
+      // No gap is left behind either.
+      expect(top(tester, find.byType(AskCard)), question);
+    });
+
     testWidgets('a bills shortfall moves the bills up', (tester) async {
       await pumpHome(tester, FakeHome(entries: usual()));
       expect(top(tester, find.text('Bills before payday')),
           greaterThan(top(tester, find.text('Plans'))));
-      await pumpHome(
-          tester,
+      await pumpHome(tester,
           FakeHome(key: UniqueKey(), entries: usual(), billsShort: true));
       expect(top(tester, find.text('Bills before payday')),
           lessThan(top(tester, find.byType(AskCard))));
@@ -369,8 +397,8 @@ void main() {
       await pumpHome(tester, FakeHome(entries: usual()));
       final FakeHomeState home = tester.state(find.byType(FakeHome));
       expect(find.text('Is Harbour Stores a need or a want?'), findsOneWidget);
-      expect(find.text('£31.90 over 2 payments, not sorted yet'),
-          findsOneWidget);
+      expect(
+          find.text('£31.90 over 2 payments, not sorted yet'), findsOneWidget);
       await tester.ensureVisible(find.text('Want'));
       await tester.tap(find.text('Want'));
       await tester.pump();
@@ -424,8 +452,7 @@ void main() {
       await tester.pump(const Duration(seconds: 6));
     });
 
-    testWidgets('a failed save says so and can be tried again',
-        (tester) async {
+    testWidgets('a failed save says so and can be tried again', (tester) async {
       await pumpHome(tester, FakeHome(entries: usual()));
       final FakeHomeState home = tester.state(find.byType(FakeHome));
       home.failNext = true;
@@ -480,7 +507,8 @@ void main() {
         'The Extraordinarily Long Named Restaurant and Bar Company of Somewhere';
     List<Entry> huge() => [
           want(16, long, 6230000),
-          want(15, 'Threadbareandverylongwithoutspacesatallinitanywhere', 48000),
+          want(
+              15, 'Threadbareandverylongwithoutspacesatallinitanywhere', 48000),
           for (int i = 0; i < 6; i++) want(3, 'Shop $i', 2060342),
           want(3, 'Last Shop', 3),
           need(4, 'Green Basket', 41285012),
@@ -505,6 +533,7 @@ void main() {
                     key: UniqueKey(),
                     entries: entries,
                     summary: summary,
+                    toCheck: ValueNotifier(12345),
                     monzo: stale
                         ? status(MonzoPhase.needsReconnect,
                             last: DateTime(2025, 12, 13, 18, 40))
@@ -521,10 +550,8 @@ void main() {
             MonzoPhase.notSetUp,
             MonzoPhase.syncing
           ]) {
-            await pumpHome(
-                tester,
-                FakeHome(
-                    key: UniqueKey(), entries: const [], monzo: status(p)),
+            await pumpHome(tester,
+                FakeHome(key: UniqueKey(), entries: const [], monzo: status(p)),
                 scale: scale);
             expect(tester.takeException(), isNull);
           }
@@ -538,18 +565,19 @@ void main() {
           FakeHome(entries: [
             want(2, 'Threadbare', 18640055),
           ]));
-      expect(find.text('£186,400.55'), findsNWidgets(4)); // figure, row, day, payment
+      expect(find.text('£186,400.55'),
+          findsNWidgets(4)); // figure, row, day, payment
       expect(find.text('£186,401'), findsOneWidget);
     });
 
-    testWidgets('large text: merchants come before the split, top want on '
+    testWidgets(
+        'large text: merchants come before the split, top want on '
         'screen', (tester) async {
       await pumpHome(tester, FakeHome(entries: usual()), scale: 3.1);
       final Finder first = find.byType(KerbRow).first;
       expect(tester.getBottomLeft(figure).dy, lessThan(752));
       expect(tester.getBottomLeft(first).dy, lessThan(752));
-      expect(
-          top(tester, find.text('£32 more than at this point last period')),
+      expect(top(tester, find.text('£32 more than at this point last period')),
           greaterThan(top(tester, first)));
       // Capped at 1.4 times.
       expect(tester.getSize(figure).height, closeTo(51 * 1.4, 1));

@@ -4,12 +4,14 @@
 import 'package:budget/kerb/glance/glance_model.dart';
 import 'package:budget/kerb/home/ask_card_view.dart';
 import 'package:budget/kerb/home/home_parts.dart';
+import 'package:budget/kerb/home/kerb_amount.dart';
 import 'package:budget/kerb/home/recent_view.dart';
 import 'package:budget/kerb/home/wants_card_view.dart';
 import 'package:budget/kerb/monzo/monzo_service.dart';
 import 'package:budget/kerb/payday/dates.dart';
 import 'package:budget/kerb/review/review.dart';
 import 'package:budget/kerb/theme/kerb_colors.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 enum HomeStage { loading, connect, importing, ready }
@@ -64,6 +66,7 @@ class KerbHomeView extends StatelessWidget {
     this.kindOf,
     this.billsShort = false,
     required this.safeToSpend,
+    this.toCheck,
     required this.plans,
     required this.fund,
     required this.bills,
@@ -71,6 +74,7 @@ class KerbHomeView extends StatelessWidget {
     this.onReview,
     this.onConnect,
     this.onUpdate,
+    this.onCheck,
     this.onSeeAll,
   });
 
@@ -89,10 +93,14 @@ class KerbHomeView extends StatelessWidget {
 
   final Widget safeToSpend, fund, bills;
 
+  /// How many payments are waiting to be checked. The row under safe to spend
+  /// hides at zero.
+  final ValueListenable<int>? toCheck;
+
   /// Rows for the Plans card.
   final List<Widget> plans;
   final List<Widget> settings;
-  final VoidCallback? onReview, onConnect, onUpdate, onSeeAll;
+  final VoidCallback? onReview, onConnect, onUpdate, onCheck, onSeeAll;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -161,6 +169,7 @@ class KerbHomeView extends StatelessWidget {
       ),
       if (askFirst) question!,
       safe,
+      if (toCheck != null) ToCheckRow(count: toCheck!, onTap: onCheck),
       if (billsShort) billsCard,
       if (!askFirst && question != null) question,
       if (kindOf != null && entries.isNotEmpty)
@@ -177,6 +186,25 @@ class KerbHomeView extends StatelessWidget {
       if (!billsShort) billsCard,
     ];
   }
+}
+
+/// "2 payments to check", or nothing at all when there are none.
+class ToCheckRow extends StatelessWidget {
+  const ToCheckRow({super.key, required this.count, this.onTap});
+  final ValueListenable<int> count;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+      valueListenable: count,
+      builder: (context, n, _) => n <= 0
+          ? const SizedBox.shrink()
+          : KerbCard(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: KerbPlanRow(
+                  title: '${paymentCount(n)} to check',
+                  first: true,
+                  onTap: onTap)));
 }
 
 /// Makes the bills and emergency fund cards, which other features own, look
