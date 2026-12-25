@@ -177,6 +177,41 @@ void main() {
     });
   });
 
+  test('"Separate payment" gives a tap to the payment that came later',
+      () async {
+    final DateTime online = now.subtract(const Duration(hours: 5));
+    final DateTime at = now.subtract(const Duration(hours: 1));
+    rig.ledger.addApplePay(LedgerTransaction(
+        pk: 'ap', name: '', amount: -10, date: at, categoryPk: '1',
+        walletPk: 'w'));
+    rig.fake.addTx(fakeTx('tx_online', online, -1000, merchant: 'Fake Online'));
+    await rig.sync.run(); // all it could be so far, but hours apart
+    rig.fake.addTx(fakeTx('tx_tap', at.add(const Duration(seconds: 3)), -1000,
+        merchant: 'Fake Cafe'));
+    later();
+    await rig.sync.run();
+    expect(rig.ledger.transactions, hasLength(2));
+
+    await rig.sync.splitMatch((await SyncReview.load(rig.store)).single);
+    final MonzoImportMap m = await map();
+    expect(rig.ledger.transactions, hasLength(2));
+    expect(m.records['tx_tap']!.pk, 'ap');
+    final LedgerTransaction own =
+        rig.ledger.transactions[m.records['tx_online']!.pk]!;
+    expect((own.name, own.date.toUtc()), ('Fake Online', online));
+    expect(await SyncReview.load(rig.store), isEmpty);
+  });
+
+  test('not synced for over 90 days: he is told payments are missing',
+      () async {
+    await rig.sync.run();
+    later(const Duration(days: 88));
+    expect((await rig.sync.run()).partial, isFalse);
+    later(const Duration(days: 120));
+    expect((await rig.sync.run()).partial, isTrue);
+    expect((await MonzoSyncState.load(rig.store)).fullHistoryPartial, isTrue);
+  });
+
   group('taps from another card', () {
     LedgerTransaction tap(DateTime date, {String name = 'Fake Coffee'}) =>
         LedgerTransaction(

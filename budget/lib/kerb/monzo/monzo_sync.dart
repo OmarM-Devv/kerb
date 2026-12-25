@@ -189,6 +189,12 @@ class MonzoSync {
       final DateTime base = state.lastTransactionAt ?? floor;
       since = base.subtract(overlap);
       if (since.isBefore(floor)) since = floor;
+      // Not synced for longer than Monzo lets Kerb look back (an old backup,
+      // or Kerb unused for months): there's a gap, so say so.
+      if ((state.lastSyncAt ?? base).isBefore(floor)) {
+        result.partial = true;
+        state.fullHistoryPartial = true;
+      }
     }
 
     final _Context ctx = _Context(

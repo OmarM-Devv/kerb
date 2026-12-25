@@ -402,8 +402,9 @@ class _StatusCard extends StatelessWidget {
                   "${b.totalBalancePence != b.balancePence ? " (with pots ${_money(b.totalBalancePence)})" : ""}"),
             if (status.fullHistoryPartial)
               const Text(
-                  "Full history wasn't available (the 5-minute window after "
-                  "approval had passed), so only the last 90 days were imported."),
+                  "Some older payments are missing: Monzo only gives Kerb the "
+                  "last 90 days, except in the 5 minutes after you approve it. "
+                  "Re-import full history to get them."),
             if (status.message != null) ...[
               const SizedBox(height: 6),
               Text(status.message!, style: text.bodySmall),
