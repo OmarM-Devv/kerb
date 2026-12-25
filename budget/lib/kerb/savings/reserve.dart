@@ -1,31 +1,48 @@
 import 'package:budget/kerb/kerb_store.dart';
 import 'package:budget/kerb/payday/dates.dart';
+import 'package:budget/kerb/savings/saved_moves.dart';
 
 // The Shortcut logger can run before a dashboard is mounted. Keep the
 // period-specific reserve local and never apply it to a different cycle.
 const reserveKey = 'savings.held';
 
 Map<String, dynamic> reserveJson(DateRange period,
-        {required int held, required int savings}) =>
+        {required int held, required int savings, int carried = 0}) =>
     {
       'start': period.key,
       'end': isoDate(period.end),
       'held': held,
-      'savings': savings
+      'savings': savings,
+      'carried': carried
     };
 
-Future<int> readReserve(KerbStore store, DateRange period) async {
+/// Null when Kerb hasn't worked out what to hold back in [period] yet, as on
+/// payday before it's opened.
+Future<int?> readReserve(KerbStore store, DateRange period) async {
   final data = await store.getJson(reserveKey);
   if (data?['start'] != period.key || data?['end'] != isoDate(period.end))
-    return 0;
-  return data?['held'] as int? ?? 0;
+    return null;
+  final held = data?['held'];
+  return held is int ? held : null;
 }
 
-/// The part of the reserve on [day] that is planned savings.
-Future<int> readPlannedSavings(KerbStore store, DateTime day) async {
+/// Adjustments for the pay period of [day] that rest on what the account
+/// held at [balanceAt]: planned savings already moved out of it, and bills
+/// that last period's pay was held back for.
+Future<({int saved, int carried})> readBalanceNotes(
+    KerbStore store, DateTime day, DateTime balanceAt) async {
   final data = await store.getJson(reserveKey);
-  final start = data?['start'], end = data?['end'], savings = data?['savings'];
-  final today = isoDate(day);
-  if (start is! String || end is! String || savings is! int) return 0;
-  return today.compareTo(start) >= 0 && today.compareTo(end) < 0 ? savings : 0;
+  final start = data?['start'], end = data?['end'], today = isoDate(day);
+  final savings = data?['savings'], carried = data?['carried'];
+  if (start is! String ||
+      end is! String ||
+      today.compareTo(start) < 0 ||
+      today.compareTo(end) >= 0) return (saved: 0, carried: 0);
+  final moved = (await SavedMoves.load(store))
+      .between(parseIsoDate(start)!, balanceAt);
+  final planned = savings is int ? savings : 0;
+  return (
+    saved: moved < planned ? moved : planned,
+    carried: carried is int ? carried : 0
+  );
 }

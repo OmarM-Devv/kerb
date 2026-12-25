@@ -133,15 +133,15 @@ class SavingsMonitor extends ChangeNotifier {
     forecast = next;
     loaded = true;
     notifyListeners();
-    final planned = await readPlannedSavings(store, now);
+    final before = await readBalanceNotes(store, now, now);
     await store.setJson(
         reserveKey,
         next == null
             ? null
             : reserveJson(next.period,
                 held: next.extraHeld, savings: next.current.savings));
-    // The home card reads planned savings along with the balance.
-    if (await readPlannedSavings(store, now) != planned) {
+    // The home card reads these along with the balance.
+    if (await readBalanceNotes(store, now, now) != before) {
       kerbBudgetSettingsChanged.value++;
     }
     if (kIsWeb) return;

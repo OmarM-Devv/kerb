@@ -430,8 +430,7 @@ void main() {
                 heldPence: f.extraHeld,
                 balance: LastBalance(
                     pence: 200000 - (decemberPaid ? 70000 : 0),
-                    at: at.toUtc(),
-                    plannedSavings: f.current.savings))
+                    at: at.toUtc()))
             .remaining +
             f.current.savings / 100;
       }

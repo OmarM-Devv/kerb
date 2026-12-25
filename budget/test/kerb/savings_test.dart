@@ -9,6 +9,7 @@ import 'package:budget/kerb/payday/payday_math.dart';
 import 'package:budget/kerb/payday/payday_store.dart';
 import 'package:budget/kerb/payday/payday_service.dart';
 import 'package:budget/kerb/savings/reserve.dart';
+import 'package:budget/kerb/savings/saved_moves.dart';
 import 'package:budget/kerb/savings/savings_math.dart';
 import 'package:budget/kerb/setup/targets.dart';
 import 'package:budget/kerb/review/review.dart';
@@ -190,7 +191,7 @@ void main() {
         await loadSafeToSpend(store: store, txns: InMemoryKerbData(), now: now);
     expect(home.budget!.safeToSpendToday, 18.21);
     expect(shortcut!.safeToSpendToday, 18.21);
-    expect(await readReserve(store, f.upcoming(1).single.period), 0);
+    expect(await readReserve(store, f.upcoming(1).single.period), isNull);
   });
   // Regression: the balance had to cover planned savings even after they had
   // been moved to a pot, so doing as advised took £20 a day to £0.
@@ -200,11 +201,17 @@ void main() {
     final period = currentPayPeriod(s, payday);
     final store = InMemoryKerbStore();
     await PaydayStore(store).save(s);
-    Future<double> perDay(int balance, {int bills = 0}) async {
+    Future<double> perDay(int balance, {int moved = 0, int bills = 0}) async {
       final held = 142000 + bills;
       await store.setJson(
           reserveKey, reserveJson(period, held: held, savings: 142000));
       await LastBalance.save(store, balance, payday);
+      final moves = SavedMoves({})
+        ..add('m', moved, payday.subtract(const Duration(hours: 1)))
+        // Last period's, and one since the balance was read: neither counts.
+        ..add('old', 5000, DateTime(2027, 1, 20))
+        ..add('new', 5000, payday.add(const Duration(hours: 1)));
+      await moves.save(store, payday);
       final shortcut = await loadSafeToSpend(
           store: store, txns: InMemoryKerbData(), now: payday);
       final home = computeHomeSummary(
@@ -220,10 +227,17 @@ void main() {
     }
 
     expect(await perDay(200000), 20); // (2000 - 1420) / 29
-    expect(await perDay(58000), 20);
+    expect(await perDay(58000, moved: 142000), 20);
+    expect(await perDay(129000, moved: 71000), 20);
+    // £300 short and nothing moved: (1700 - 1420) / 29.
+    expect(await perDay(170000), 9.65);
     // Bills still come off the balance: (300 - 145) / 29.
-    expect(await perDay(30000, bills: 14500), 5.34);
-    expect(await readPlannedSavings(store, period.end), 0);
+    expect(await perDay(30000, moved: 142000, bills: 14500), 5.34);
+    // Notes from one period never apply to the next.
+    final next = await LastBalance.load(
+        store, period.end.subtract(const Duration(days: 29)));
+    expect(next?.savedAlready, 142000);
+    expect((await readBalanceNotes(store, period.end, period.end)).saved, 0);
   });
 
   test('savings plans use the pay that starts each cycle', () {

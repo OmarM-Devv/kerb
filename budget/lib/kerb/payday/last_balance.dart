@@ -8,7 +8,10 @@ import 'package:budget/kerb/savings/reserve.dart';
 
 class LastBalance {
   const LastBalance(
-      {required this.pence, required this.at, this.plannedSavings = 0});
+      {required this.pence,
+      required this.at,
+      this.savedAlready = 0,
+      this.carried = 0});
 
   /// Current account balance, without pots, in pence.
   final int pence;
@@ -16,10 +19,14 @@ class LastBalance {
   /// When Monzo reported it.
   final DateTime at;
 
-  /// How much of the money held back is planned savings, in pence. It may
-  /// already be in a pot, which Kerb can't tell, so the balance isn't
-  /// expected to still cover it.
-  final int plannedSavings;
+  /// How much of this period's planned savings has left the account, in pence,
+  /// so the balance needn't cover it again.
+  final int savedAlready;
+
+  /// Bills due just before payday that leave on or after it, in pence. Last
+  /// period's pay was held back for them, so they don't come out of this one;
+  /// the balance still has to cover them.
+  final int carried;
 
   static const String storeKey = "monzo.lastBalance";
 
@@ -36,10 +43,12 @@ class LastBalance {
     final dynamic p = j?["p"];
     if (at == null || p is! int) return null;
     if (now.toUtc().difference(at.toUtc()) > maxAge) return null;
+    final notes = await readBalanceNotes(store, now, at);
     return LastBalance(
         pence: p,
         at: at.toUtc(),
-        plannedSavings: await readPlannedSavings(store, now));
+        savedAlready: notes.saved,
+        carried: notes.carried);
   }
 
   /// The balance now: the synced figure less anything logged after it (an

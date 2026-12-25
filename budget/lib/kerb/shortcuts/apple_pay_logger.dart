@@ -167,7 +167,7 @@ DedupeEntry? findRepeatDelivery(
       final SafeToSpend? s = r.safeToSpend;
       final String description;
       if (s == null) {
-        description = "Set up your payday budget to see what's safe to spend";
+        description = "Open Kerb to see what's safe to spend today";
       } else if (s.isOverspent) {
         description = "Over budget by ${formatGbp(s.overBy)} this pay period. "
             "Safe to spend today: £0";

@@ -444,9 +444,8 @@ class SafeToSpend {
   });
 
   /// Money in the Monzo account now, less money kept aside and unpaid bills,
-  /// when known. Planned savings are not taken off: the budget already leaves
-  /// them out, and taking them off here again after he has moved them to a
-  /// pot would count them twice.
+  /// when known. Planned savings are taken off until he has moved them:
+  /// after that they are no longer in the balance to begin with.
   final double? balance;
 
   final DateRange period;
@@ -584,8 +583,7 @@ String _payee(KerbTxn t) {
 
 /// Pure safe-to-spend calculation from [txns] (any range covering the period;
 /// transactions outside the period are ignored). [heldPence] is bills still to
-/// pay plus planned savings; [LastBalance.plannedSavings] says how much of it
-/// is savings.
+/// pay plus planned savings.
 SafeToSpend computeSafeToSpend(
     PaydaySettings settings, Iterable<KerbTxn> txns, DateTime now,
     {int heldPence = 0, LastBalance? balance}) {
@@ -625,8 +623,8 @@ SafeToSpend computeSafeToSpend(
   final double income = s.useActualIncomeIfHigher && actualIncome > expected
       ? actualIncome
       : expected;
-  final int savings =
-      math.max(0, math.min(balance?.plannedSavings ?? 0, heldPence));
+  final int saved =
+      math.max(0, math.min(balance?.savedAlready ?? 0, heldPence));
   return SafeToSpend(
     period: period,
     today: today,
@@ -634,11 +632,11 @@ SafeToSpend computeSafeToSpend(
     expectedIncome: expected,
     actualIncome: actualIncome,
     income: income,
-    setAside: aside / 100,
+    setAside: (aside - (balance?.carried ?? 0)) / 100,
     spent: spent / 100,
     spentToday: spentToday / 100,
     balance: balance == null
         ? null
-        : (balance.availablePence(txns) - aside + savings) / 100,
+        : (balance.availablePence(txns) - aside + saved) / 100,
   );
 }

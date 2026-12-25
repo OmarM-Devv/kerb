@@ -8,7 +8,8 @@ import 'package:budget/kerb/payday/last_balance.dart';
 import 'package:budget/kerb/payday/payday_math.dart';
 import 'package:budget/kerb/payday/payday_store.dart';
 
-/// Null when payday isn't set up yet.
+/// Null when payday isn't set up yet, or Kerb hasn't worked out this pay
+/// period's bills and savings: no figure is better than one without the rent.
 Future<SafeToSpend?> loadSafeToSpend({
   KerbStore? store,
   required KerbTxnSource txns,
@@ -19,8 +20,9 @@ Future<SafeToSpend?> loadSafeToSpend({
   final DateTime at = now ?? DateTime.now();
   final List<KerbTxn> list =
       await txns.getRange(budgetFetchRange(settings, at));
-  final held = await readReserve(
+  final int? held = await readReserve(
       store ?? KerbStore.instance, budgetPayPeriod(settings, list, at));
+  if (held == null) return null;
   return computeSafeToSpend(settings, list, at,
       heldPence: held,
       balance: await LastBalance.load(store ?? KerbStore.instance, at));
