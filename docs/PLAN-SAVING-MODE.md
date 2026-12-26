@@ -6,11 +6,10 @@ This is the build plan for the next version of Kerb. It is written for whoever b
 
 The owner built Kerb to stop wasting money and start saving. The facts:
 
-- He spends about **£250–300 a month eating out**: takeaways, food at work, food when he's home.
-- Meal prepping every week would cost **£20–25 a week, about £100 a month at most**. That's at least £150 a month he could keep.
-- He saved £1,000 in the last 2 months, but feels a lot of money goes on things he doesn't need.
+- Eating out is one of his biggest avoidable costs, and meal prepping would cost less.
+- He feels a lot of money goes on things he doesn't need.
 - He wants to see **where his money went over the past year**, then be **frugal from now on**: spend only on what he needs, and save the rest.
-- He banks with Monzo, is paid by shift (with overtime), and uses Apple Pay.
+- He banks with Monzo, his pay varies from month to month, and he uses Apple Pay.
 
 Every phase should help with one of three things:
 1. **See it:** where the money went.
@@ -98,7 +97,7 @@ Target: **at most £25 a week on eating out**, editable. The week starts on his 
 2. **Kerb tab hero card:**
    - "Food out this week: £X of £25", with a bar that turns amber at 80% and red at 100%
    - "Weeks under limit in a row: N" (a streak)
-   - "Kept vs your old average: £Y this month", using his own pre-Kerb monthly average from Phase 2 (default £250 until the review has data)
+   - "Kept vs your old average: £Y this month", using his own pre-Kerb monthly average from Phase 2 (a placeholder until the review has data)
 3. **Nudge at the moment of payment.** This is the key feature. When the Apple Pay Shortcut fires and the merchant is in the Food out bucket, the App Intent's dialog says something like:
    > "£8.40 at Greggs. That's £19.20 of your £25 food-out week. £5.80 left."
 
