@@ -1,0 +1,5 @@
+New home screen: what you've spent on wants this pay period, and where, without a tap.
+Safe to spend holds back bills until they're paid, and savings until they've moved.
+Plan a pay change ahead, and give bills start and end dates.
+Payments are no longer counted twice after a restore or an Apple Pay tap. If Kerb isn't sure, it asks.
+Backups now include Kerb's own settings. Make a new one after updating.

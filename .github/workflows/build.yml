@@ -17,6 +17,9 @@ permissions:
 
 env:
   FLUTTER_VERSION: "3.24.5"
+  # Every build has its own version: FlareStore only offers an update when the
+  # version goes up.
+  KERB_VERSION: "5.4.${{ github.run_number }}"
 
 jobs:
   test:
@@ -80,7 +83,7 @@ jobs:
       - name: Build iOS (release, no codesign)
         run: |
           set -o pipefail
-          if ! flutter build ios --release --no-codesign --build-number "${{ github.run_number }}" -v > ios-build.log 2>&1; then
+          if ! flutter build ios --release --no-codesign --build-name "${KERB_VERSION}" --build-number "${{ github.run_number }}" -v > ios-build.log 2>&1; then
             echo "::group::Errors from the Xcode build"
             grep -nE "(error:|Error:|\*\* BUILD FAILED|fatal|Undefined symbol|cannot find|was compiled with optimization)" ios-build.log | grep -v "warning:" | tail -120 || true
             echo "::endgroup::"
@@ -127,13 +130,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN_NUMBER: ${{ github.run_number }}
         run: |
-          VERSION_NAME=$(grep -E '^version:' pubspec.yaml | sed -E 's/^version:[[:space:]]*//; s/\+.*//')
+          VERSION_NAME="$KERB_VERSION"
           TAG="kerb-build-${RUN_NUMBER}"
           SHORT_SHA="${GITHUB_SHA::7}"
           {
             echo "Unsigned Kerb build ${RUN_NUMBER} (version ${VERSION_NAME}) from commit ${SHORT_SHA}."
             echo
-            echo "Install Kerb-unsigned.ipa with Sideloadly or AltStore; see docs/SIDELOAD.md."
+            cat ../docs/whats-new.txt
+            echo
+            echo "Update in FlareStore, or install Kerb-unsigned.ipa yourself; see docs/SIDELOAD.md."
             echo "Installing over an existing Kerb keeps your data."
           } > release-notes.md
           gh release create "$TAG" Kerb-unsigned.ipa \
@@ -142,3 +147,22 @@ jobs:
             --title "Kerb ${VERSION_NAME} (build ${RUN_NUMBER})" \
             --notes-file release-notes.md \
             --latest
+
+      # FlareStore follows feed/source.json on the feed branch, so a new
+      # release shows up there as an update.
+      - name: Update the FlareStore source (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          python3 ../scripts/flarestore_source.py > "$RUNNER_TEMP/source.json"
+          git init -q -b feed "$RUNNER_TEMP/feed"
+          cd "$RUNNER_TEMP/feed"
+          cp ../source.json source.json
+          git add source.json
+          git -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -qm "Kerb ${KERB_VERSION}"
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')" \
+            push -q --force "https://github.com/${GITHUB_REPOSITORY}.git" feed

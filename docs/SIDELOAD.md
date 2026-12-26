@@ -71,7 +71,11 @@ With a **paid Apple Developer Program** membership (US$99 a year, local prices v
 
 ## Updating Kerb
 
-Download the newer `Kerb-unsigned.ipa` and install it **over the top** of the existing app, with the same tool and the same Apple ID. Don't delete the old app first. Installing over the top keeps all your data, because the bundle ID stays the same. Installing a new build also resets the 7-day clock.
+**With FlareStore:** add this source once, and each new release then shows up as an update:
+
+`https://raw.githubusercontent.com/OmarM-Devv/kerb/feed/source.json`
+
+**By hand:** download the newer `Kerb-unsigned.ipa` and install it **over the top** of the existing app, with the same tool and the same Apple ID. Don't delete the old app first. Installing over the top keeps all your data, because the bundle ID stays the same. Installing a new build also resets the 7-day clock.
 
 ### Pick one tool and stick with it
 
