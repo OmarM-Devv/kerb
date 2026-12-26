@@ -43,6 +43,9 @@ class FakeMonzo {
   /// Refresh attempts fail with 400 (refresh token dead).
   bool refreshFails = false;
 
+  /// What /balance reports, in pence (pots excluded).
+  int balancePence = 12345;
+
   int _tokenSerial = 0;
   String? validAccessToken;
   String? validRefreshToken;
@@ -177,8 +180,8 @@ class FakeMonzo {
     if (path == "/balance") {
       if (q["account_id"] != fakeAccountId) return _json(400, {"code": "bad_request"});
       return _json(200, {
-        "balance": 12345,
-        "total_balance": 22345,
+        "balance": balancePence,
+        "total_balance": balancePence + 10000,
         "currency": "GBP",
         "spend_today": -420,
       });

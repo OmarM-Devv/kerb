@@ -13,11 +13,17 @@ import 'package:budget/kerb/monzo/monzo_api.dart';
 import 'package:budget/kerb/monzo/monzo_service.dart';
 import 'package:budget/kerb/monzo/monzo_sync.dart';
 import 'package:budget/kerb/monzo/secret_store.dart';
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 MonzoService? _service;
 
 MonzoService get monzoService => _service ??= _build();
+
+/// Simulator integration tests swap in a service wired to a fake Monzo.
+/// Never called by the app itself.
+@visibleForTesting
+set monzoServiceForTesting(MonzoService service) => _service = service;
 
 MonzoService _build() {
   final MonzoApiClient api = MonzoApiClient(
