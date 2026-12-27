@@ -36,17 +36,22 @@ import 'package:budget/widgets/settingsContainers.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-const String _seedStepKey = 'theme.seed.v1';
+const String _firstSeedKey = 'theme.seed.v1', _seedStepKey = 'theme.seed.v2';
+
+/// Kerb's earlier default accents: Cashew's navy, then a blue.
 final String oldSeed = toHexString(const Color(0xFF1B447A))!;
-final String newSeed = toHexString(const Color(0xFF3B6E9C))!;
+final String blueSeed = toHexString(const Color(0xFF3B6E9C))!;
+final String newSeed = toHexString(KerbColors.seed)!;
 
 /// The accent colour is saved on first launch, so changing the default does
-/// nothing for a phone that already has Kerb. Once only: swap the old default
+/// nothing for a phone that already has Kerb. Once only: swap an old default
 /// for the new one. A colour he picked himself is left alone.
 Future<void> updateSeedOnce(KerbStore store, Object? saved,
     Future<void> Function(String seed) apply) async {
   if (await store.getString(_seedStepKey) != null) return;
-  if (saved == oldSeed) await apply(newSeed);
+  // Navy after the first swap means he chose it.
+  final bool chosen = await store.getString(_firstSeedKey) != null;
+  if (saved == blueSeed || (saved == oldSeed && !chosen)) await apply(newSeed);
   await store.setString(_seedStepKey, 'done');
 }
 

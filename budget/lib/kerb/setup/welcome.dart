@@ -148,16 +148,24 @@ class _WelcomeState extends State<KerbWelcome> {
           LinearProgressIndicator(
               value: widget.edit ? (step - 2) / 2 : (step + 1) / 5),
           const SizedBox(height: 48),
-          Icon(
-              const [
-                Icons.savings_outlined,
-                Icons.account_balance,
-                Icons.calendar_today,
-                Icons.restaurant,
-                Icons.flag_outlined
-              ][step],
-              size: 64,
-              color: theme.colorScheme.primary),
+          if (step == 0)
+            const Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Image(
+                    image: AssetImage('assets/icon/icon-small.png'),
+                    height: 72,
+                    semanticLabel: 'Kerb'))
+          else
+            Icon(
+                const [
+                  Icons.savings_outlined,
+                  Icons.account_balance,
+                  Icons.calendar_today,
+                  Icons.restaurant,
+                  Icons.flag_outlined
+                ][step],
+                size: 64,
+                color: theme.colorScheme.primary),
           const SizedBox(height: 24),
           Text(
               const [

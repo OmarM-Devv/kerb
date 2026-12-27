@@ -593,6 +593,6 @@ void main() {
 
   test('colours match the brief in both themes', () {
     expect(KerbColors.light.want, const Color(0xFFB98040));
-    expect(KerbColors.dark.page, const Color(0xFF11171B));
+    expect(KerbColors.dark.page, const Color(0xFF071D1C));
   });
 }

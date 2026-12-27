@@ -569,7 +569,7 @@ class NavBarIcon extends StatelessWidget {
               ? Theme.of(context).colorScheme.onSecondaryContainer
               : null,
           icon: navigationBarIndex == 0
-              ? const FittedBox(child: Text('Kerb', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)))
+              ? const ImageIcon(AssetImage('assets/icon/kerb-mark.png'), size: 24, semanticLabel: 'Kerb')
               : Transform.scale(
             scale: customIconScale,
             child: Icon(

@@ -1,4 +1,5 @@
 import 'package:budget/functions.dart';
+import 'package:budget/kerb/theme/kerb_colors.dart';
 import 'package:budget/struct/settings.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -389,6 +390,14 @@ ColorScheme getColorScheme(Brightness brightness) {
   )) {
     return getGrayScaleColorScheme(brightness);
   }
+  // Kerb: its own colours on every screen, unless he picks another accent.
+  final Color accent = getSettingConstants(appStateSettings)["accentColor"];
+  if (accent == KerbColors.seed) {
+    return KerbColors.scheme(
+        ColorScheme.fromSeed(seedColor: accent, brightness: brightness),
+        blackBackground: brightness == Brightness.dark &&
+            appStateSettings["forceFullDarkBackground"] == true);
+  }
   if (brightness == Brightness.light) {
     return ColorScheme.fromSeed(
       seedColor: getSettingConstants(appStateSettings)["accentColor"],
@@ -600,6 +609,14 @@ ThemeData generateThemeDataWithExtension(
     brightness: brightness,
     themeData: themeData,
   );
+
+  // Kerb: its own greys too, unless he picks another accent.
+  if (accentColor == KerbColors.seed) {
+    colors = AppColors(colors: {
+      ...colors.colors,
+      ...KerbColors.cashewColors(brightness),
+    });
+  }
 
   return themeData.copyWith(
     extensions: <ThemeExtension<dynamic>>[colors],

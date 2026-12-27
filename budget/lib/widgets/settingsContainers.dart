@@ -455,12 +455,7 @@ class SettingsContainerOutlined extends StatelessWidget {
                   text: description!,
                   fontSize: 11,
                   maxLines: 5,
-                  textColor: appStateSettings["increaseTextContrast"]
-                      ? getColor(context, "textLight")
-                      : Theme.of(context)
-                          .colorScheme
-                          .secondary
-                          .withOpacity(0.5),
+                  textColor: getColor(context, "textLight"),
                 ),
               ],
             );

@@ -1,5 +1,3 @@
-New home screen: what you've spent on wants this pay period, and where, without a tap.
-Safe to spend holds back bills until they're paid, and savings until they've moved.
-Plan a pay change ahead, and give bills start and end dates.
-Payments are no longer counted twice after a restore or an Apple Pay tap. If Kerb isn't sure, it asks.
-Backups now include Kerb's own settings. Make a new one after updating.
+The Kerb logo is now used everywhere, including the loading screen and FlareStore.
+Every screen uses the logo's colours, toned down, in light and dark.
+Date headings and small captions are easier to read.

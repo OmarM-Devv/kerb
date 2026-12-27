@@ -1,3 +1,5 @@
+<img alt="Kerb logo" src="budget/assets/icon/icon.png" width="96">
+
 # Kerb
 
 Kerb is a personal iPhone finance app for one person, built on top of Cashew. It adds:
