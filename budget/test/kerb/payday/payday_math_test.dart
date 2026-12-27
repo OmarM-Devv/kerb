@@ -242,7 +242,9 @@ void main() {
       expect(r.spent, closeTo(120, 0.001));
       expect(r.spentToday, closeTo(20, 0.001));
       expect(r.remaining, closeTo(1080, 0.001));
-      expect(r.safeToSpendToday, closeTo(46.95, 0.001)); // 1080 / 23
+      expect(r.perDayToPayday, closeTo(46.95, 0.001)); // 1080 / 23
+      // Of today's 47.82, 20 has gone.
+      expect(r.safeToSpendToday, closeTo(27.82, 0.001));
       expect(r.dailyAllowanceAtStartOfToday, closeTo(47.82, 0.001));
       expect(r.leftForToday, closeTo(27.82, 0.001));
       expect(r.actualIncome, closeTo(1500, 0.001));
@@ -287,7 +289,20 @@ void main() {
           computeSafeToSpend(s, [txn(-80, DateTime(2025, 12, 1, 10))], now);
       expect(r.isOverspent, isFalse);
       expect(r.leftForToday, lessThan(0)); // allowance 52.17 - 80
-      expect(r.safeToSpendToday, closeTo(48.69, 0.001)); // 1120 / 23
+      expect(r.safeToSpendToday, 0);
+      expect(r.perDayToPayday, closeTo(48.69, 0.001)); // 1120 / 23
+    });
+
+    test("a refund today is spread to payday, not all for today", () {
+      final SafeToSpend r = computeSafeToSpend(
+          s,
+          [
+            txn(-230, DateTime(2025, 11, 30)),
+            KerbTxn(id: 'refund', amount: 230, date: DateTime(2025, 12, 1, 9), categoryPk: '1'),
+          ],
+          now);
+      expect(r.safeToSpendToday, r.perDayToPayday);
+      expect(r.safeToSpendToday, lessThan(60));
     });
   });
 
@@ -602,9 +617,10 @@ void main() {
           now,
           balance: LastBalance(pence: 35000, at: synced));
       // £350 - £60 tap - £50 set aside = £240 -> £8 a day.
-      expect(r.safeToSpendToday, 8);
+      expect(r.perDayToPayday, 8);
       // Today's allowance started at (£240 + £60) / 30 = £10; £60 spent.
       expect(r.leftForToday, closeTo(-50, 0.01));
+      expect(r.safeToSpendToday, 0);
     });
 
     test('an overdrawn account means nothing is safe to spend', () {

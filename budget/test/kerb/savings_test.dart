@@ -72,7 +72,7 @@ void main() {
     expect(f.current.savings, 43200);
     final safe = computeSafeToSpend(
         pay, [KerbTxn(id: 'a', amount: -608, date: now, categoryPk: '6')], now,
-        heldPence: f.extraHeld);
+        heldPence: f.extraHeld, billsToday: f.paidToday);
     expect(safe.budget, 1118);
     expect(safe.remaining, 510);
     expect(safe.safeToSpendToday, 18.21);

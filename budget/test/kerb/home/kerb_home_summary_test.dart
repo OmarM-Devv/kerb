@@ -81,7 +81,7 @@ void main() {
     expect(find.byKey(const ValueKey('kerbSafeToSpend')), findsNothing);
     rows.add([KerbTxn(id: 'a', amount: -230, date: now, categoryPk: '3')]);
     await tester.pumpAndSettle();
-    expect(find.text('£90.00'), findsOneWidget);
+    expect(find.text('£0.00'), findsOneWidget);
     await unmount(tester);
   });
 
@@ -118,10 +118,17 @@ void main() {
     // £2,300 over 23 days = £100 a day.
     expect(find.text('£100.00'), findsOneWidget);
 
-    data.add(KerbTxn(id: 'a', amount: -230, date: now, categoryPk: '3'));
+    data.add(KerbTxn(id: 'a', amount: -80, date: now, categoryPk: '3'));
     await tester.pumpAndSettle();
-    // (£2,300 - £230) / 23 = £90.
-    expect(find.text('£90.00'), findsOneWidget);
+    // Regression: it said £96.52, today's £80 spread over the 23 days.
+    expect(find.text('£20.00'), findsOneWidget);
+    expect(find.text("Spent £80.00 of today's £100.00"), findsOneWidget);
+
+    data.add(KerbTxn(id: 'b', amount: -150, date: now, categoryPk: '3'));
+    await tester.pumpAndSettle();
+    expect(find.text('£0.00'), findsOneWidget);
+    // (£2,300 - £230) / 22.
+    expect(find.textContaining('From tomorrow: £94.09 a day'), findsOneWidget);
     await unmount(tester);
   });
 

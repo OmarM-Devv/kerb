@@ -155,7 +155,8 @@ void main() {
     await update(now, balance: 119500);
     final SafeToSpend s = await everywhere(now);
     // (£290 - £5) over 25 days; today started at £290 / 25 = £11.60.
-    expect(s.safeToSpendToday, 11.4);
+    expect(s.perDayToPayday, 11.4);
+    expect(s.safeToSpendToday, 6.6);
     expect(s.spentToday, 5);
     expect(s.leftForToday, 6.6);
     expect(s.limitedByBalance, isFalse);
@@ -166,7 +167,7 @@ void main() {
       ..add('pot', 89000, now.subtract(const Duration(minutes: 5)));
     await moves.save(rig.store, now);
     await update(now, balance: 30500);
-    expect((await everywhere(now)).safeToSpendToday, 11.4);
+    expect((await everywhere(now)).safeToSpendToday, 6.6);
     expect(savings.moved, 89000);
   });
 

@@ -40,9 +40,12 @@ enum KerbNow: Equatable {
                            snapshot: KerbSnapshot, _ calendar: Calendar) {
     // Once over, Kerb sends nothing left and not by how much.
     if var safe = day.safe, !(safe.over && safe.left == 0), samePayPeriod(spent, day.day, snapshot, calendar) {
-      safe.left -= spend.amount - spend.counted
-      // The app's own sum, so the figure stays put when Kerb is next opened.
-      safe.today = max(0, safe.left) / safe.daysToPayday
+      let cost = spend.amount - spend.counted
+      safe.left -= cost
+      // As the app works it out, so the figure stays put when Kerb is next
+      // opened: today's spending comes off today, earlier spending is spread.
+      let spread = max(0, safe.left) / safe.daysToPayday
+      safe.today = spent == day.day ? max(0, min(spread, safe.today - cost)) : spread
       safe.over = safe.over || safe.left < 0
       day.safe = safe
     }

@@ -28,6 +28,7 @@ class KerbHomeSummary extends StatelessWidget {
           if (!savings.loaded) return const SafeToSpendWaiting();
           return KerbHomeSummaryView(
             heldPence: savings.forecast?.extraHeld ?? 0,
+            heldFor: savings.forecast?.period,
             txns: const DbKerbSources(),
             categories: const DbKerbSources(),
             offerSetup: offerSetup,

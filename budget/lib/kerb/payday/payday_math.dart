@@ -501,13 +501,19 @@ class SafeToSpend {
     return b != null && b < budgetPerDay;
   }
 
-  /// Safe to spend per day from now to payday, recomputed as he spends: the
-  /// budget, but never more than the money actually there.
-  double get safeToSpendToday =>
+  /// What's left spread evenly from now to payday: the budget, but never more
+  /// than the money actually there.
+  double get perDayToPayday =>
       limitedByBalance ? balancePerDay! : budgetPerDay;
 
-  /// What [safeToSpendToday] becomes on a later [day] of this period if
-  /// nothing more is spent, for a widget's timeline. Null from payday on: the
+  /// What he can still spend today. Spending today comes off it in full, and
+  /// going over leaves 0 rather than a share of tomorrow's money. A refund
+  /// today is spread to payday, not all for today.
+  double get safeToSpendToday =>
+      math.max(0, math.min(perDayToPayday, leftForToday));
+
+  /// What [safeToSpendToday] starts at on a later [day] of this period if
+  /// nothing more is spent before it. Null from payday on: the
   /// next period's bills and savings aren't worked out yet.
   double? safeToSpendOn(DateTime day) {
     final int days = daysBetween(day, period.end);
@@ -605,7 +611,7 @@ String _payee(KerbTxn t) {
 /// pay plus planned savings.
 SafeToSpend computeSafeToSpend(
     PaydaySettings settings, Iterable<KerbTxn> txns, DateTime now,
-    {int heldPence = 0, LastBalance? balance}) {
+    {int heldPence = 0, LastBalance? balance, int? billsToday}) {
   final DateTime today = dateOnly(now);
   final DateRange period = budgetPayPeriod(settings, txns, today);
   // Early pay starts the period before its payday, so ask about the end.
@@ -647,7 +653,7 @@ SafeToSpend computeSafeToSpend(
     }
   }
   // Bills that left today were held back until then.
-  netToday -= balance?.billsToday ?? 0;
+  netToday -= billsToday ?? balance?.billsToday ?? 0;
   final int spent = math.max(0, net);
   final int spentToday = spent - math.max(0, net - netToday);
   final double actualIncome = received / 100;

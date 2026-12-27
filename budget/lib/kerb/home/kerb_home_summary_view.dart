@@ -20,6 +20,7 @@ import 'package:budget/kerb/payday/last_balance.dart';
 import 'package:budget/kerb/payday/money.dart';
 import 'package:budget/kerb/payday/payday_math.dart';
 import 'package:budget/kerb/payday/payday_store.dart';
+import 'package:budget/kerb/savings/reserve.dart';
 import 'package:budget/kerb/theme/kerb_colors.dart';
 import 'package:flutter/material.dart';
 
@@ -33,10 +34,14 @@ class KerbHomeSummaryView extends StatefulWidget {
     this.onOpenCaps,
     this.clock,
     this.heldPence=0,
+    this.heldFor,
     this.offerSetup = true,
   });
 
   final int heldPence;
+
+  /// The pay period [heldPence] was worked out for.
+  final DateRange? heldFor;
 
   /// Ask for a payday here when there isn't one.
   final bool offerSetup;
@@ -60,6 +65,7 @@ class _KerbHomeSummaryViewState extends State<KerbHomeSummaryView> {
   List<KerbTxn>? _txns;
   Map<String, String> _names = const {};
   LastBalance? _balance;
+  int _billsToday = 0;
 
   DateRange? _range;
   DateTime? _rangeDay;
@@ -94,9 +100,12 @@ class _KerbHomeSummaryViewState extends State<KerbHomeSummaryView> {
     final List<CategoryCap> caps = await CapsStore(widget.store).loadCaps();
     final LastBalance? balance =
         await LastBalance.load(widget.store ?? KerbStore.instance, _now());
+    final notes = await readBalanceNotes(
+        widget.store ?? KerbStore.instance, _now(), _now());
     if (!mounted) return;
     setState(() {
       _balance = balance;
+      _billsToday = notes.billsToday;
       _payday = payday;
       _caps = caps;
       _loaded = true;
@@ -145,11 +154,17 @@ class _KerbHomeSummaryViewState extends State<KerbHomeSummaryView> {
       payday: _payday,
       heldPence:widget.heldPence,
       balance: _balance,
+      billsToday: _billsToday,
       caps: _caps,
       txns: txns,
       categoryNames: _names,
       now: now,
     );
+    // The held amount is still the last period's until savings catches up.
+    final DateRange? period = data.budget?.period, heldFor = widget.heldFor;
+    if (period != null && heldFor != null && heldFor != period) {
+      return const SafeToSpendWaiting();
+    }
     return KerbHomeSummaryCard(
       data: data,
       offerSetup: widget.offerSetup,
@@ -257,7 +272,8 @@ class _BudgetBody extends StatelessWidget {
   Widget build(BuildContext context) {
     final KerbColors c = KerbColors.of(context);
     final bool large = kerbLargeText(context);
-    final double leftToday = budget.leftForToday;
+    final bool overToday = budget.leftForToday < 0;
+    final double? tomorrow = budget.safeToSpendOn(addDays(budget.today, 1));
     final Color quiet = budget.isOverspent ? c.ink : c.ink2;
     final Widget words = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -311,13 +327,13 @@ class _BudgetBody extends StatelessWidget {
         ] else if (budget.spentToday > 0) ...[
           const SizedBox(height: 8),
           KerbText(
-              leftToday >= 0
-                  ? "Left for today: ${formatGbp(leftToday)}"
-                  : "Over today's allowance by ${formatGbp(-leftToday)}",
+              "Spent ${formatGbp(budget.spentToday)} of today's "
+              "${formatGbp(budget.dailyAllowanceAtStartOfToday)}"
+              "${overToday && tomorrow != null ? ". From tomorrow: ${formatGbp(tomorrow)} a day" : ""}",
               13,
               17,
-              bold: leftToday < 0,
-              color: leftToday >= 0 ? quiet : c.alertInk),
+              bold: overToday,
+              color: overToday ? c.alertInk : quiet),
         ],
       ],
     );

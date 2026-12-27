@@ -134,7 +134,7 @@ struct LogicTests {
       KerbSpend(amount: amount, at: at(when), food: food)
     }
     let today = ready("2026-12-27 13:00", s, [spend(750, "2026-12-27 12:00", food: true)])
-    expect(today?.0.safe?.today, 4812, "19250 over 4 days, as the app works it out")
+    expect(today?.0.safe?.today, 4250, "£50 less today's £7.50")
     expect(today?.0.safe?.left, 19250, "off what's left")
     expect(today?.0.week?.spent, 1250, "food week")
     expect(today?.0.month?.spent, 1750, "food month")
