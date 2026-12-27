@@ -24,6 +24,7 @@ import app_links
     // Shortcuts action (LogApplePayIntent.swift) to Dart. Registered before
     // the app_links early return below so it is always available.
     registerKerbApplePayChannel()
+    KerbWidgetChannel.register(with: self)
 
     // Retrieve the link from parameters
     if let url = AppLinks.shared.getLink(launchOptions: launchOptions) {

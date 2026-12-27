@@ -218,6 +218,7 @@ enum KerbApplePayQueue {
     UserDefaults.standard.set(string, forKey: defaultsKey)
     // The app may be suspended again right after the intent finishes.
     UserDefaults.standard.synchronize()
+    KerbWidgetChannel.applePayChanged(entries, pence: pence, normalise: normalise)
   }
 
   static func isoTimestamp(_ date: Date = Date()) -> String {
