@@ -10,7 +10,26 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
+import 'dart:convert';
 import 'dart:io';
+
+/// Kerb: true for a complete Cashew database. SQLite's header gives the page
+/// size and count, so a half-downloaded file is caught as well.
+bool isWholeDatabase(Uint8List bytes) {
+  const String magic = "SQLite format 3\u0000";
+  if (bytes.length < 100 ||
+      String.fromCharCodes(bytes, 0, magic.length) != magic) return false;
+  final ByteData header = ByteData.sublistView(bytes, 0, 100);
+  final int pageSize = header.getUint16(16) == 1 ? 65536 : header.getUint16(16);
+  // The page count can only be trusted when these two counters match.
+  if (header.getUint32(24) == header.getUint32(92) &&
+      bytes.length < pageSize * header.getUint32(28)) return false;
+  // The table list is stored as text from the first page on.
+  final String text = latin1.decode(bytes);
+  return ["transactions", "categories", "wallets", "app_settings"]
+      .every((t) => text.contains('CREATE TABLE "$t"') ||
+          text.contains('CREATE TABLE $t'));
+}
 
 Future<String?> importDBFileFromDevice(BuildContext context) async {
   // Avoid using a file filter: PlatformException(FilePicker, Unsupported filter....
@@ -26,28 +45,24 @@ Future<String?> importDBFileFromDevice(BuildContext context) async {
     return null;
   }
 
-  String fileName = result.files.single.name;
-  if (fileName.endsWith('.sql') == false &&
-      fileName.endsWith('.sqlite') == false) {
+  final Uint8List fileBytes = kIsWeb
+      ? result.files.single.bytes!
+      : await File(result.files.single.path ?? "").readAsBytes();
+  // Kerb: the chosen file replaces everything on the next launch, so one that
+  // isn't a backup is refused instead of only warned about.
+  if (!isWholeDatabase(fileBytes)) {
     openSnackbar(SnackbarMessage(
-      title: "import-warning".tr(),
-      description: "import-warning-description".tr(),
+      title: "That isn't a Kerb backup",
+      description: "Nothing was changed. Pick a file you saved from Kerb",
       icon: appStateSettings["outlinedIcons"]
           ? Icons.warning_outlined
           : Icons.warning_rounded,
     ));
+    return null;
   }
 
   await cancelAndPreventSyncOperation();
-
-  if (kIsWeb) {
-    Uint8List fileBytes = result.files.single.bytes!;
-    await overwriteDefaultDB(fileBytes);
-  } else {
-    File file = File(result.files.single.path ?? "");
-    Uint8List fileBytes = await file.readAsBytes();
-    await overwriteDefaultDB(fileBytes);
-  }
+  await overwriteDefaultDB(fileBytes);
   await resetLanguageToSystem(context);
   await updateSettings("databaseJustImported", true,
       pagesNeedingRefresh: [], updateGlobalState: false);
@@ -113,7 +128,9 @@ class ImportDB extends StatelessWidget {
       onTap: () async {
         await importDB(context);
       },
-      title: "import-data-file".tr(),
+      // Kerb: plain words.
+      title: "Restore a backup",
+      description: "Swaps everything in Kerb for a file you saved",
       icon: appStateSettings["outlinedIcons"]
           ? Icons.download_outlined
           : Icons.download_rounded,

@@ -152,7 +152,7 @@ class ExportCSV extends StatelessWidget {
 
       String fileName;
       if (dateTimeRange != null) {
-        fileName = "cashew-" +
+        fileName = "kerb-" +
             (DateTime.now().millisecondsSinceEpoch).toString() +
             "-" +
             dateTimeRange.start.year.toString() +
@@ -169,7 +169,7 @@ class ExportCSV extends StatelessWidget {
             ".csv";
       } else {
         fileName =
-            "cashew-" + cleanFileNameString(DateTime.now().toString()) + ".csv";
+            "kerb-" + cleanFileNameString(DateTime.now().toString()) + ".csv";
       }
 
       await saveCSV(boxContext: boxContext, csv: csv, fileName: fileName);
@@ -194,6 +194,7 @@ class ExportCSV extends StatelessWidget {
           );
         },
         title: "export-csv".tr(),
+        description: "Your payments as a spreadsheet", // Kerb
         icon: appStateSettings["outlinedIcons"]
             ? Icons.file_present_outlined
             : Icons.file_present_rounded,
