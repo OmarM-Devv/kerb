@@ -62,6 +62,15 @@ class BillsStore {
               : b
       ]);
 
+  /// Chases these due dates again, after a slip.
+  Future<void> unmarkPaid(String id, Iterable<DateTime> dues) async => _save([
+        for (final Bill b in await load())
+          b.id == id
+              ? b.copyWith(
+                  dismissed: b.dismissed.difference({...dues.map(isoDate)}))
+              : b
+      ]);
+
   Future<void> remove(String id) async =>
       _save((await load())..removeWhere((b) => b.id == id));
 }

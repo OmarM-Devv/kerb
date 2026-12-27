@@ -16,17 +16,18 @@ class BillsBody extends StatefulWidget {
       {super.key,
       this.store,
       this.plan,
-      this.missing = const [],
-      this.onStopped});
+      this.expected = const [],
+      this.onStopped,
+      this.onNotStopped});
   final KerbStore? store;
 
   /// What's due this pay period, to list what's still held back.
   final BillPlan? plan;
 
-  /// Payments Kerb expected from past ones and hasn't seen, and what to do
-  /// when he says one has stopped.
-  final List<SpottedBill> missing;
-  final Future<void> Function(SpottedBill)? onStopped;
+  /// Payments Kerb expects from past ones and hasn't seen, and what to do
+  /// when he says one has stopped, or takes that back.
+  final List<SpottedBill> expected;
+  final Future<void> Function(SpottedBill)? onStopped, onNotStopped;
 
   @override
   State<BillsBody> createState() => _BillsBodyState();
@@ -35,6 +36,10 @@ class BillsBody extends StatefulWidget {
 class _BillsBodyState extends State<BillsBody> {
   List<Bill>? _bills;
   final Set<String> _stopped = {};
+
+  /// What he just ticked off or stopped, to undo a slip: held back money
+  /// becomes spendable straight away.
+  final Map<String, ({String text, Future<void> Function() undo})> _done = {};
   BillsStore get _store => BillsStore(widget.store);
 
   @override
@@ -69,9 +74,46 @@ class _BillsBodyState extends State<BillsBody> {
     // A payment to someone Kerb didn't know: look for them from now on.
     final String? payee =
         by == null || normaliseMerchant(by.name).isEmpty ? null : by.name;
-    await _store.markPaid(bill.id, dues.map((d) => d.due), payee: payee);
+    final List<DateTime> dates = [for (final BillDue d in dues) d.due];
+    await _store.markPaid(bill.id, dates, payee: payee);
+    if (by == null) {
+      _done[bill.id] = (
+        text: "${bill.name} marked as paid",
+        undo: () async {
+          await _store.unmarkPaid(bill.id, dates);
+          await _load();
+        }
+      );
+    }
     await _load();
   }
+
+  Future<void> _stop(SpottedBill s) async {
+    setState(() {
+      _stopped.add(s.key);
+      _done["spotted ${s.key}"] = (
+        text: "${s.name} not held back any more",
+        undo: () async {
+          setState(() => _stopped.remove(s.key));
+          await widget.onNotStopped?.call(s);
+        }
+      );
+    });
+    await widget.onStopped?.call(s);
+  }
+
+  Widget _undo(String key) => ListTile(
+        title: Text(_done[key]!.text),
+        trailing: TextButton(
+          key: ValueKey("undo-$key"),
+          onPressed: () {
+            final undo = _done[key]!.undo;
+            setState(() => _done.remove(key));
+            undo();
+          },
+          child: const Text("Undo"),
+        ),
+      );
 
   static String _amount(int pence) => formatGbpCompact(pence / 100);
 
@@ -117,14 +159,13 @@ class _BillsBodyState extends State<BillsBody> {
 
   Widget _spotted(SpottedBill s) => ListTile(
         title: Text("${s.name} · ${_amount(s.unpaid)}"),
-        subtitle: Text("Usually leaves about ${formatShortDate(s.late!)}. "
-            "Not seen yet."),
+        subtitle: Text(s.late == null
+            ? "Expected about ${formatShortDate(s.expected)}, like last time"
+            : "Usually leaves about ${formatShortDate(s.late!)}. "
+                "Not seen yet."),
         trailing: TextButton(
           key: ValueKey("stopped-${s.key}"),
-          onPressed: () async {
-            setState(() => _stopped.add(s.key));
-            await widget.onStopped?.call(s);
-          },
+          onPressed: () => _stop(s),
           child: const Text("Stopped"),
         ),
       );
@@ -150,8 +191,8 @@ class _BillsBodyState extends State<BillsBody> {
           : "${d.bill.id} ${isoDate(d.due)}";
       (rows[key] ??= []).add(d);
     }
-    final List<SpottedBill> missing = [
-      for (final SpottedBill s in widget.missing)
+    final List<SpottedBill> expected = [
+      for (final SpottedBill s in widget.expected)
         if (!_stopped.contains(s.key)) s
     ];
     return Column(
@@ -168,14 +209,18 @@ class _BillsBodyState extends State<BillsBody> {
         ),
         for (final BillDue d in plan?.toCheck ?? const <BillDue>[])
           if (held.contains(d)) _ask(d),
-        for (final SpottedBill s in missing) _spotted(s),
-        if (rows.isNotEmpty) ...[
+        for (final SpottedBill s in expected)
+          if (s.late != null) _spotted(s),
+        for (final String key in _done.keys) _undo(key),
+        if (rows.isNotEmpty || expected.any((s) => s.late == null)) ...[
           const Padding(
             padding: EdgeInsets.fromLTRB(18, 8, 18, 0),
             child: Text("Held back until it leaves your account, or you say "
                 "it's paid:"),
           ),
           for (final List<BillDue> d in rows.values) _due(d, plan!),
+          for (final SpottedBill s in expected)
+            if (s.late == null) _spotted(s),
           const Divider(),
         ],
         for (final Bill b in bills)
