@@ -274,6 +274,20 @@ void main() {
           .spent, 150);
     });
 
+    // Regression: the first refund used up the purchase that came after it, so
+    // the second refund counted for nothing.
+    test('money back never uses up a later purchase', () {
+      final txns = [
+        tx(d(2026, 12, 10), 'Fake Shop', -120),
+        tx(d(2027, 1, 5), 'Fake Shop', 120),
+        tx(d(2027, 1, 20), 'Fake Shop', -120),
+        tx(d(2027, 1, 29), 'Fake Shop', 120),
+        tx(d(2027, 1, 30), 'Fake Other', -300),
+      ];
+      final now = d(2027, 2, 1);
+      expect(on(now, txns, budgetFetchRange(pay, now)).spent, 180);
+    });
+
     test('a purchase refunded last period is not refunded again', () {
       final txns = [
         ...withReturn(d(2027, 1, 20)),

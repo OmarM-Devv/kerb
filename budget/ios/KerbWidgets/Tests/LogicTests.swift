@@ -167,6 +167,17 @@ struct LogicTests {
     var broke = s
     broke.days[0].safe = KerbSnapshot.Safe(today: 0, left: 0, daysToPayday: 4, over: true)
     expect(ready("2026-12-27 13:00", broke, [spend(100, "2026-12-27 12:00")])?.0.safe?.left, 0, "over by an unknown amount")
+    // Yesterday's is spread over what's left before today's comes off today.
+    let both = [spend(1000, "2026-12-28 08:00"), spend(600, "2026-12-27 20:00")]
+    for order in [both, both.reversed()] {
+      expect(ready("2026-12-28 09:00", s, order)?.0.safe?.today, 5466, "£194 over 3 days, less £10")
+    }
+    // A low bank balance isn't going over the budget.
+    var low = s
+    low.days[0].safe = KerbSnapshot.Safe(today: 500, left: 2000, daysToPayday: 4, over: false, budget: 40000)
+    let short = ready("2026-12-27 13:00", low, [spend(3000, "2026-12-27 12:00")])
+    expect(short?.0.safe?.over, false, "£370 of the budget is left")
+    expect(short?.0.safe?.left, 0, "but no money")
     var cash = spend(1000, "2026-12-27 12:00", food: true)
     cash.counted = 800
     let withdrawn = ready("2026-12-27 13:00", s, [cash])

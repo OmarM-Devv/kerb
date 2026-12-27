@@ -6,7 +6,9 @@ import 'dart:convert';
 import 'package:budget/database/tables.dart';
 import 'package:budget/kerb/kerb_backup.dart';
 import 'package:budget/kerb/kerb_store.dart';
+import 'package:budget/kerb/payday/dates.dart';
 import 'package:budget/kerb/payday/db_sources.dart';
+import 'package:budget/kerb/payday/last_balance.dart';
 import 'package:budget/kerb/payday/payday_math.dart';
 import 'package:budget/kerb/widgets/cash_app.dart';
 import 'package:budget/kerb/widgets/widget_channel.dart';
@@ -340,6 +342,21 @@ void main() {
     await p.approve();
     await p.run(full: true);
     expect(await p.total(), -1500);
+  });
+
+  test('cash never comes off the Monzo balance', () async {
+    tapIn('A1', 1000, '1', p.now);
+    await drain();
+    final txns = await const DbKerbSources().getRange(DateRange(
+        p.now.subtract(const Duration(days: 2)),
+        p.now.add(const Duration(days: 1))));
+    expect(txns.single.isCash, isTrue);
+    expect(
+        LastBalance(
+                pence: 30000,
+                at: p.now.subtract(const Duration(hours: 1)).toUtc())
+            .availablePence(txns),
+        30000);
   });
 
   test('how often he types into each category', () async {

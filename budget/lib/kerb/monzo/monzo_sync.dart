@@ -1040,7 +1040,8 @@ class MonzoSync {
               categories));
 
   /// Builds before Monzo's own names: what they'd have filed [r] under.
-  static bool _asOldKerbFiled(MonzoImportRecord r) {
+  /// [guess] is what Kerb filed a tap under, when it was noted.
+  static bool _asOldKerbFiled(MonzoImportRecord r, String? guess) {
     const Map<String, String> old = {
       "eating_out": "1", "groceries": "2", "shopping": "3", "transport": "4",
       "entertainment": "5", "bills": "6", "finances": "6", "gifts": "7",
@@ -1051,6 +1052,7 @@ class MonzoSync {
     final bool shop = r.categoryPk == MonzoCategoryPk.shopping;
     if (r.linkedApplePay) {
       // A tap starts as a guess, from before Monzo's category is known.
+      if (guess != null) return r.categoryPk == guess;
       return shop ||
           r.categoryPk == MonzoCategoryPk.general ||
           r.categoryPk == MonzoCategoryPk.eatingOut &&
@@ -1073,7 +1075,12 @@ class MonzoSync {
         r.chosen ||
         r.sourceCategory == null ||
         r.filed && !changed) return;
-    final bool kerbs = r.filed || _asOldKerbFiled(r);
+    final bool kerbs = r.filed ||
+        _asOldKerbFiled(
+            r,
+            r.linkedApplePay
+                ? (await TapLog.guesses(store))[r.pk]
+                : null);
     r.filed = true;
     if (!kerbs) {
       final String pk = monzoCategoryFor(r.sourceCategory!).pk;

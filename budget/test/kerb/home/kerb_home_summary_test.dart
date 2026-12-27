@@ -10,6 +10,7 @@ import 'package:budget/kerb/payday/kerb_data.dart';
 import 'package:budget/kerb/payday/last_balance.dart';
 import 'package:budget/kerb/payday/payday_math.dart';
 import 'package:budget/kerb/payday/payday_store.dart';
+import 'package:budget/kerb/savings/reserve.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -82,6 +83,35 @@ void main() {
     rows.add([KerbTxn(id: 'a', amount: -230, date: now, categoryPk: '3')]);
     await tester.pumpAndSettle();
     expect(find.text('£0.00'), findsOneWidget);
+    await unmount(tester);
+  });
+
+  testWidgets("yesterday's rent makes no room for today's spending",
+      (tester) async {
+    // Regression: Home kept the rent it left out of yesterday past midnight.
+    DateTime clock = DateTime(2025, 12, 1, 22);
+    await PaydayStore(store).save(const PaydaySettings(expectedIncome: 2300));
+    final DateRange period =
+        DateRange(DateTime(2025, 11, 28), DateTime(2025, 12, 24));
+    await store.setJson(
+        reserveKey,
+        reserveJson(period, held: 0, savings: 0, billsToday: 80000, day: clock));
+    data.add(KerbTxn(
+        id: 'rent', amount: -800, date: DateTime(2025, 12, 1, 8),
+        categoryPk: '3'));
+    await tester.pumpWidget(MaterialApp(
+        home: KerbHomeSummaryView(
+            store: store, txns: data, categories: data, clock: () => clock)));
+    await tester.pumpAndSettle();
+    // £1,500 over 23 days.
+    expect(find.text('£65.21'), findsOneWidget);
+
+    clock = DateTime(2025, 12, 2, 0, 5);
+    await tester.pump(const Duration(hours: 2, minutes: 5));
+    data.add(KerbTxn(id: 'food', amount: -30, date: clock, categoryPk: '3'));
+    await tester.pumpAndSettle();
+    // £1,500 over 22 days is £68.18, less £30.
+    expect(find.text('£38.18'), findsOneWidget);
     await unmount(tester);
   });
 

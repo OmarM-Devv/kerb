@@ -272,7 +272,8 @@ class _HubState extends State<KerbHubPage> with WidgetsBindingObserver {
       selectedIncomeInitial: null,
     );
     final category = picked.main;
-    if (category == null) return;
+    // Closed the second list without picking: he changed his mind.
+    if (category == null || picked.ignoredSubcategorySelection) return;
     await fixCategory(e, category.categoryPk, picked.sub?.categoryPk);
     openSnackbar(SnackbarMessage(
         title: 'Moved to ${category.name}',

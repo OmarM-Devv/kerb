@@ -39,8 +39,18 @@ class TapLog {
     return latest;
   }
 
-  static Future<void> add(KerbStore store, String pk, LoggedTap tap) async {
+  /// App transactionPk -> the category Kerb guessed for the tap, so a guess
+  /// he left alone isn't taken for his choice.
+  static Future<Map<String, String>> guesses(KerbStore store) async => {
+        for (final e in (await store.getJson(storeKey) ?? const {}).entries)
+          if (e.value case {"c": final String pk}) e.key: pk
+      };
+
+  static Future<void> add(KerbStore store, String pk, LoggedTap tap,
+      {String? guess}) async {
     final Map<String, LoggedTap> taps = await load(store);
+    final Map<String, String> guessed = await guesses(store);
+    if (guess != null) guessed[pk] = guess;
     taps[pk] = tap;
     taps.removeWhere((_, t) => t.time.isBefore(tap.time.subtract(keep)));
     await store.setJson(storeKey, {
@@ -49,6 +59,7 @@ class TapLog {
           "p": e.value.pence,
           "m": e.value.merchant,
           "t": e.value.time.toUtc().toIso8601String(),
+          if (guessed[e.key] != null) "c": guessed[e.key],
         }
     });
     added.value++;

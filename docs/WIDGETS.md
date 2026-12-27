@@ -11,7 +11,7 @@ There is nothing to set up. Open Kerb once after installing or updating it, then
 ## What each one shows
 
 - **Safe to spend:** the same figure as Kerb's home screen, days to payday and the next bill.
-- **Quick add:** cash you've spent. Tap £1, £2, £5 and £10 until the amount is right, then tap what it was for. Undo is there until you next open Kerb.
+- **Quick add:** cash you've spent. Tap 50p, £1, £2, £5 and £10 until the amount is right, then tap what it was for. Undo is there until you next open Kerb.
 - **Eating out:** this week against your limit, and this month against other months. Only months Kerb has from the 1st are compared.
 - **Could have been:** eating out over the last two months, what you'd have kept by sticking to your weekly limit, and what else it would have bought. Prices are rough UK ones, looked up in December 2026.
 

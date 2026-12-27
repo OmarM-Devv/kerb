@@ -12,6 +12,9 @@ struct KerbSnapshot {
     /// Counts today and not payday, so it is 1 on the day before payday.
     var daysToPayday: Int
     var over: Bool
+    /// What the budget has left, when `left` is lower because the bank balance
+    /// is. Only the budget says whether he's over it.
+    var budget: Int? = nil
   }
 
   struct Bill: Equatable {
@@ -110,7 +113,7 @@ struct KerbSnapshot {
     if let s = d["safe"] as? [String: Any], let today = int(s["today"]) {
       let left = int(s["left"]) ?? today
       out.safe = Safe(today: today, left: left, daysToPayday: max(1, int(s["daysToPayday"]) ?? 1),
-                      over: s["over"] as? Bool ?? (left < 0))
+                      over: s["over"] as? Bool ?? (left < 0), budget: int(s["budget"]))
     }
     if let b = d["nextBill"] as? [String: Any], let name = b["name"] as? String,
        let amount = int(b["amount"]), let due = b["day"] as? String {

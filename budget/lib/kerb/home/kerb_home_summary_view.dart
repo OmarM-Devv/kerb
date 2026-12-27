@@ -65,7 +65,8 @@ class _KerbHomeSummaryViewState extends State<KerbHomeSummaryView> {
   List<KerbTxn>? _txns;
   Map<String, String> _names = const {};
   LastBalance? _balance;
-  int _billsToday = 0;
+  int _billsToday = 0, _carried = 0;
+  DateTime? _notesDay;
 
   DateRange? _range;
   DateTime? _rangeDay;
@@ -100,12 +101,15 @@ class _KerbHomeSummaryViewState extends State<KerbHomeSummaryView> {
     final List<CategoryCap> caps = await CapsStore(widget.store).loadCaps();
     final LastBalance? balance =
         await LastBalance.load(widget.store ?? KerbStore.instance, _now());
+    final DateTime day = _now();
     final notes = await readBalanceNotes(
-        widget.store ?? KerbStore.instance, _now(), _now());
+        widget.store ?? KerbStore.instance, day, day);
     if (!mounted) return;
     setState(() {
       _balance = balance;
       _billsToday = notes.billsToday;
+      _carried = notes.carried;
+      _notesDay = day;
       _payday = payday;
       _caps = caps;
       _loaded = true;
@@ -135,7 +139,7 @@ class _KerbHomeSummaryViewState extends State<KerbHomeSummaryView> {
     _midnight = Timer(untilMidnight, () {
       if (!mounted) return;
       setState(() {});
-      _subscribe();
+      _reload();
     });
   }
 
@@ -147,14 +151,17 @@ class _KerbHomeSummaryViewState extends State<KerbHomeSummaryView> {
     if (_rangeDay != null && !isSameDay(_rangeDay!, now)) {
       // The day changed while suspended: move the query on.
       scheduleMicrotask(() {
-        if (mounted) _subscribe();
+        if (mounted) _reload();
       });
     }
     final HomeSummaryData data = computeHomeSummary(
       payday: _payday,
       heldPence:widget.heldPence,
       balance: _balance,
-      billsToday: _billsToday,
+      // Yesterday's rent doesn't make room for today's spending.
+      billsToday:
+          _notesDay != null && isSameDay(_notesDay!, now) ? _billsToday : 0,
+      carried: _carried,
       caps: _caps,
       txns: txns,
       categoryNames: _names,

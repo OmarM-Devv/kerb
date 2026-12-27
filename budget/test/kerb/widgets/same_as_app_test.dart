@@ -107,6 +107,8 @@ void main() {
     return {
       'today': (s.safeToSpendToday * 100).round(),
       'left': max(0, (left * 100).round()),
+      if (!s.isOverspent && s.balance != null && s.balance! < s.remaining)
+        'budget': (s.remaining * 100).round(),
       'daysToPayday': s.daysLeft,
       'over': s.isOverspent,
       'week': f.spent,

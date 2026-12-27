@@ -14,6 +14,8 @@
 import 'package:budget/database/tables.dart';
 import 'package:budget/functions.dart';
 import 'package:budget/kerb/food/food_card.dart';
+import 'package:budget/kerb/kerb_backup.dart';
+import 'package:budget/kerb/kerb_store.dart';
 import 'package:budget/kerb/monzo/monzo_app.dart';
 import 'package:budget/kerb/review/review_page.dart';
 import 'package:budget/kerb/widgets/cash_app.dart';
@@ -116,8 +118,10 @@ Future<void> _open(String route, Uri uri) async {
           usable && picked.mainCategoryPk != null
               ? await database.getCategoryInstanceOrNull(picked.mainCategoryPk!)
               : null;
-      final String? cash = await cashAccountPk();
-      pushRoute(
+      // The database is about to be replaced: anything added now would go.
+      if (await kerbRestorePending(KerbStore.instance)) return;
+      final String cash = await ensureCashAccount(KerbStore.instance);
+      await pushRoute(
         navigatorKey.currentContext,
         AddTransactionPage(
           routesToPopAfterDelete: RoutesToPopAfterDelete.None,
@@ -126,13 +130,13 @@ Future<void> _open(String route, Uri uri) async {
           selectedAmount: pence == null ? null : -pence / 100,
           selectedCategory: usable ? main ?? picked : null,
           selectedSubCategory: main == null ? null : picked,
-          selectedWallet: cash == null
-              ? null
-              : await database.getWalletInstanceOrNull(cash),
+          selectedWallet: await database.getWalletInstanceOrNull(cash),
           // Nothing left to ask when the link has both.
           startInitialAddTransactionSequence: pence == null || !usable,
         ),
       );
+      // Off the withdrawal it came from, as the widget's own buttons do.
+      await settleCash();
   }
 }
 

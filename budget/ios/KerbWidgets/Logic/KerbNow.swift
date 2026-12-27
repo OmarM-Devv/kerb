@@ -24,13 +24,18 @@ enum KerbNow: Equatable {
     guard var day = entry else { return today > last.day ? .outdated : .empty }
 
     var swap = snapshot.swap
-    for spend in spends {
+    // Oldest first: earlier days' spending is spread before today's comes off.
+    for spend in spends.sorted(by: { $0.at < $1.at }) {
       let spent = min(KerbDates.day(spend.at, calendar), day.day)
       take(spend, on: spent, from: &day, snapshot: snapshot, calendar)
       if spend.food, let s = swap {
         swap?.spent = s.spent + spend.amount
         if let kept = s.couldHaveKept, kept > 0 { swap?.couldHaveKept = kept + spend.amount }
       }
+    }
+    if var safe = day.safe {
+      safe.left = safe.over ? safe.budget ?? safe.left : max(0, safe.left)
+      day.safe = safe
     }
     let old = now.timeIntervalSince(snapshot.generatedAt) > 24 * 3600
     return .ready(day, swap: swap, staleSince: old ? snapshot.generatedAt : nil)
@@ -41,12 +46,16 @@ enum KerbNow: Equatable {
     // Once over, Kerb sends nothing left and not by how much.
     if var safe = day.safe, !(safe.over && safe.left == 0), samePayPeriod(spent, day.day, snapshot, calendar) {
       let cost = spend.amount - spend.counted
+      let budget = (safe.budget ?? safe.left) - cost
       safe.left -= cost
+      if safe.budget != nil { safe.budget = budget }
       // As the app works it out, so the figure stays put when Kerb is next
       // opened: today's spending comes off today, earlier spending is spread.
       let spread = max(0, safe.left) / safe.daysToPayday
-      safe.today = spent == day.day ? max(0, min(spread, safe.today - cost)) : spread
-      safe.over = safe.over || safe.left < 0
+      let days = safe.daysToPayday
+      let share = spent == day.day ? cost : (cost + days - 1) / days
+      safe.today = max(0, min(spread, safe.today - share))
+      safe.over = safe.over || budget < 0
       day.safe = safe
     }
     guard spend.food else { return }

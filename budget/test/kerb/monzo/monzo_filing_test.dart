@@ -4,6 +4,7 @@ import 'package:budget/kerb/categorise/monzo_categories.dart';
 import 'package:budget/kerb/monzo/monzo_ledger.dart';
 import 'package:budget/kerb/monzo/monzo_state.dart';
 import 'package:budget/kerb/monzo/sync_review.dart';
+import 'package:budget/kerb/shortcuts/tap_log.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_monzo.dart';
@@ -90,6 +91,27 @@ void main() {
     rig.fake.requests.clear();
     await rig.sync.run();
     expect(rig.fake.requestsTo('/transactions'), hasLength(1));
+  });
+
+  test("a tap's guess from last time isn't taken for his choice", () async {
+    final DateTime at = now.subtract(const Duration(hours: 2));
+    for (final String pk in ['left', 'moved']) {
+      rig.ledger.addApplePay(LedgerTransaction(
+          pk: pk, name: 'Fake $pk', amount: -4, date: at, walletPk: 'w',
+          categoryPk: pk == 'left'
+              ? MonzoCategoryPk.groceries
+              : MonzoCategoryPk.entertainment));
+      await TapLog.add(rig.store, pk, (
+        pence: -400, merchant: 'Fake $pk', time: at
+      ), guess: MonzoCategoryPk.groceries);
+      rig.fake.addTx(fakeTx('tx_$pk', at.add(const Duration(seconds: 2)), -400,
+          merchant: 'Fake $pk', category: 'shopping'));
+    }
+    await rig.sync.run();
+    expect(rig.ledger.transactions['left']!.categoryPk,
+        MonzoCategoryPk.shopping);
+    expect(rig.ledger.transactions['moved']!.categoryPk,
+        MonzoCategoryPk.entertainment);
   });
 
   test("a tap takes Monzo's category when it was only Kerb's guess", () async {

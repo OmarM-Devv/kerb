@@ -29,5 +29,6 @@ Future<SafeToSpend?> loadSafeToSpend({
   return computeSafeToSpend(settings, list, at,
       heldPence: held,
       billsToday: notes.billsToday,
+      carried: notes.carried,
       balance: await LastBalance.load(store ?? KerbStore.instance, at));
 }

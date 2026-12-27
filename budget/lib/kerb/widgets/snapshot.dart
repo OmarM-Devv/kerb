@@ -174,6 +174,7 @@ class _Money {
         s, within(coveringRange(i.caps, now, payday: s)), now,
         heldPence: forecast.extraHeld,
         billsToday: forecast.paidToday,
+        carried: plan.carriedPence,
         // The next pay isn't in the balance Kerb last saw.
         balance: b == null || later
             ? null
@@ -191,6 +192,9 @@ class _Money {
         'left': safe.isOverspent
             ? _pence(safe.remaining)
             : math.max(0, _pence(left)),
+        // When the bank balance is the lower of the two.
+        if (!safe.isOverspent && left < safe.remaining)
+          'budget': _pence(safe.remaining),
         'daysToPayday': safe.daysLeft,
         'over': safe.isOverspent,
       },

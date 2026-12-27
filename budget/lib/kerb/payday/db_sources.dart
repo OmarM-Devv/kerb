@@ -4,6 +4,7 @@
 import 'package:budget/database/tables.dart';
 import 'package:budget/kerb/payday/dates.dart';
 import 'package:budget/kerb/payday/kerb_data.dart';
+import 'package:budget/kerb/widgets/cash_app.dart' show cashAccountPk;
 import 'package:budget/struct/databaseGlobal.dart';
 import 'package:drift/drift.dart';
 
@@ -11,7 +12,8 @@ import 'package:drift/drift.dart';
 /// between accounts.
 const String cashewBalanceCorrectionCategoryPk = "0";
 
-KerbTxn kerbTxnFromTransaction(Transaction t, [Set<String>? incomeCategories]) =>
+KerbTxn kerbTxnFromTransaction(Transaction t,
+        [Set<String>? incomeCategories, String? cashPk]) =>
     KerbTxn(
       id: t.transactionPk,
       amount: t.amount,
@@ -22,6 +24,7 @@ KerbTxn kerbTxnFromTransaction(Transaction t, [Set<String>? incomeCategories]) =
           t.type == TransactionSpecialType.debt,
       incomeCategory: incomeCategories?.contains(t.categoryFk),
       name: t.name,
+      isCash: cashPk != null && t.walletFk == cashPk,
     );
 
 Future<Set<String>> _incomeCategoryPks() async => {
@@ -43,8 +46,9 @@ class DbKerbSources implements KerbTxnSource, KerbCategorySource {
   @override
   Future<List<KerbTxn>> getRange(DateRange range) async {
     final Set<String> income = await _incomeCategoryPks();
+    final String? cash = await cashAccountPk();
     return (await _query(range).get())
-        .map((t) => kerbTxnFromTransaction(t, income))
+        .map((t) => kerbTxnFromTransaction(t, income, cash))
         .toList();
   }
 
@@ -52,7 +56,10 @@ class DbKerbSources implements KerbTxnSource, KerbCategorySource {
   Stream<List<KerbTxn>> watchRange(DateRange range) =>
       _query(range).watch().asyncMap((rows) async {
         final Set<String> income = await _incomeCategoryPks();
-        return rows.map((t) => kerbTxnFromTransaction(t, income)).toList();
+        final String? cash = await cashAccountPk();
+        return rows
+            .map((t) => kerbTxnFromTransaction(t, income, cash))
+            .toList();
       });
 
   @override

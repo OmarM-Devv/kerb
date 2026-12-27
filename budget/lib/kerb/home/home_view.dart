@@ -167,7 +167,7 @@ class KerbHomeView extends StatelessWidget {
             onConnect: onConnect,
             onImport: onReview,
             onSkip: onSkipBank,
-          )
+          ),
         ];
       case HomeStage.ready:
         break;

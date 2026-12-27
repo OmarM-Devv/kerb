@@ -72,7 +72,7 @@ class LastBalance {
   int availablePence(Iterable<KerbTxn> txns) {
     int now = pence;
     for (final KerbTxn t in txns) {
-      if (t.isTransfer) continue;
+      if (t.isTransfer || t.isCash) continue;
       if (t.date.toUtc().isAfter(at)) now += t.pence;
     }
     return now;

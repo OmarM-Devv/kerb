@@ -420,7 +420,7 @@ class ApplePayLogger {
         pence: (event.amount * 100).round(),
         merchant: event.merchant,
         time: event.time,
-      ));
+      ), guess: categoryPk);
     }
 
     SafeToSpend? safe;

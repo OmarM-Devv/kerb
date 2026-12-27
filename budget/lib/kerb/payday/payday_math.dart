@@ -597,7 +597,10 @@ const int refundWindowDays = 35;
 /// can be matched to what they were for.
 DateRange budgetFetchRange(PaydaySettings s, DateTime now) {
   final DateRange scheduled = currentPayPeriod(s, now);
-  return DateRange(addDays(scheduled.start, -refundWindowDays),
+  // Pay that lands early starts the period sooner, and its refunds look back
+  // from there.
+  return DateRange(
+      addDays(scheduled.start, -refundWindowDays - earlyPayWindowDays),
       nextPayday(s, scheduled.end));
 }
 
@@ -611,7 +614,7 @@ String _payee(KerbTxn t) {
 /// pay plus planned savings.
 SafeToSpend computeSafeToSpend(
     PaydaySettings settings, Iterable<KerbTxn> txns, DateTime now,
-    {int heldPence = 0, LastBalance? balance, int? billsToday}) {
+    {int heldPence = 0, LastBalance? balance, int? billsToday, int? carried}) {
   final DateTime today = dateOnly(now);
   final DateRange period = budgetPayPeriod(settings, txns, today);
   // Early pay starts the period before its payday, so ask about the end.
@@ -619,31 +622,35 @@ SafeToSpend computeSafeToSpend(
   // Money back counts as a refund only up to what was spent at that payee, so
   // a gift or an unrecognised salary never looks like less spending. The same
   // purchases count however much history the caller loaded.
-  final DateRange window = budgetFetchRange(settings, today);
+  // In order, so money back never uses up a purchase made after it.
+  final DateRange window = DateRange(
+      addDays(period.start, -refundWindowDays), period.end);
+  final List<KerbTxn> ordered = [
+    for (final KerbTxn t in txns)
+      if (!t.isTransfer && window.contains(t.date)) t
+  ]..sort((a, b) {
+      final int days = daysBetween(b.date.toLocal(), a.date.toLocal());
+      return days != 0 ? days : a.pence.compareTo(b.pence);
+    });
   final Map<String, int> refundable = {};
-  for (final KerbTxn t in txns) {
-    if (t.isTransfer || t.pence >= 0 || !window.contains(t.date)) continue;
-    refundable.update(_payee(t), (n) => n - t.pence, ifAbsent: () => -t.pence);
-  }
-  int refundIn(KerbTxn t) {
-    final int refund = t.incomeCategory == false
-        ? math.min(t.pence, refundable[_payee(t)] ?? 0)
-        : 0;
-    if (refund > 0) refundable.update(_payee(t), (n) => n - refund);
-    return refund;
-  }
-
-  // Refunds from before this period used up their purchases already.
-  for (final KerbTxn t in txns) {
-    if (t.isTransfer || t.pence <= 0 || !window.contains(t.date)) continue;
-    if (daysBetween(t.date.toLocal(), period.start) > 0) refundIn(t);
+  final Map<KerbTxn, int> refunds = Map.identity();
+  for (final KerbTxn t in ordered) {
+    final String payee = _payee(t);
+    final int open = refundable[payee] ?? 0;
+    if (t.pence < 0) {
+      refundable[payee] = open - t.pence;
+    } else if (t.incomeCategory == false) {
+      final int refund = math.min(t.pence, open);
+      refunds[t] = refund;
+      refundable[payee] = open - refund;
+    }
   }
   int net = 0, netToday = 0, received = 0;
   for (final KerbTxn t in txns) {
     if (t.isTransfer || !period.contains(t.date)) continue;
     int spend = -t.pence;
     if (t.pence > 0) {
-      final int refund = refundIn(t);
+      final int refund = refunds[t] ?? 0;
       received += t.pence - refund;
       spend = -refund;
     }
@@ -671,7 +678,7 @@ SafeToSpend computeSafeToSpend(
     expectedIncome: expected,
     actualIncome: actualIncome,
     income: income,
-    setAside: (aside - (balance?.carried ?? 0)) / 100,
+    setAside: (aside - (carried ?? balance?.carried ?? 0)) / 100,
     spent: spent / 100,
     spentToday: spentToday / 100,
     balance: balance == null

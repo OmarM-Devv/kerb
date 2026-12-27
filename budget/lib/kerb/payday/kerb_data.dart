@@ -18,6 +18,7 @@ class KerbTxn {
     this.isTransfer = false,
     this.incomeCategory,
     this.name = "",
+    this.isCash = false,
   });
 
   final String id;
@@ -39,6 +40,9 @@ class KerbTxn {
 
   /// Payee, as shown in the app.
   final String name;
+
+  /// Paid from the cash account, so it never touches the bank balance.
+  final bool isCash;
 
   int get pence => (amount * 100).round();
 }

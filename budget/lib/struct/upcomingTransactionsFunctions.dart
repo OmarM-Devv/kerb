@@ -1,5 +1,6 @@
 import 'package:budget/database/tables.dart';
 import 'package:budget/functions.dart';
+import 'package:budget/kerb/widgets/cash_app.dart' show cashAccountPk;
 import 'package:budget/kerb/kerb_store.dart';
 import 'package:budget/kerb/monzo/monzo_state.dart';
 import 'package:budget/pages/addTransactionPage.dart';
@@ -612,9 +613,11 @@ Future openUnpayDebtCreditPopup(
 Future<Set<String>> accountsFilledByMonzo() async {
   final MonzoSyncState state = await MonzoSyncState.load(KerbStore.instance);
   if (state.approvedAt == null) return {};
+  // Nothing arrives from Monzo for the cash account.
+  final String? cash = await cashAccountPk();
   return {
     for (final TransactionWallet w in await database.getAllWallets())
-      if ((w.currency ?? "gbp") == "gbp") w.walletPk
+      if ((w.currency ?? "gbp") == "gbp" && w.walletPk != cash) w.walletPk
   };
 }
 

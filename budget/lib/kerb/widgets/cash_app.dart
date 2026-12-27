@@ -133,7 +133,7 @@ Future<bool?> _save(QuickAdd a, KerbStore store,
     amount: -a.pence / 100,
     note: '',
     categoryFk: category.pk,
-    walletFk: await _ensureCashAccount(store),
+    walletFk: await ensureCashAccount(store),
     dateCreated: a.at,
     income: false,
     paid: true,
@@ -158,7 +158,7 @@ Future<CategoryInfo?> _category(String pk) async {
   return find(main ?? pk) ?? find(defaultExpenseCategoryPk(all));
 }
 
-Future<String> _ensureCashAccount(KerbStore store) async {
+Future<String> ensureCashAccount(KerbStore store) async {
   final String pk = await cashAccountPk(store) ??
       await CashewMonzoLedger.createGbpWallet(cashAccountName);
   final Map<String, dynamic> state = await store.getJson(cashKey) ?? {};
