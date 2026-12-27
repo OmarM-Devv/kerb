@@ -1,265 +1,283 @@
-import 'package:budget/kerb/food/food.dart';
+// Kerb: the first screen he ever sees, and the two small forms for the food
+// out limit and the savings goal.
+//
+// First run is one screen on purpose. Everything has a sensible default, and
+// the home screen offers what's left to set up, one step at a time, so there
+// is nothing to lose by closing Kerb halfway.
+
 import 'package:budget/database/initializeDefaultDatabase.dart';
+import 'package:budget/kerb/food/food.dart';
 import 'package:budget/kerb/kerb_store.dart';
-import 'package:budget/kerb/monzo/monzo_settings_page.dart';
-import 'package:budget/kerb/payday/payday_settings_page.dart';
 import 'package:budget/kerb/payday/payday_store.dart';
 import 'package:budget/kerb/setup/targets.dart';
 import 'package:budget/struct/settings.dart';
 import 'package:flutter/material.dart';
 
-class KerbWelcome extends StatefulWidget {
+class KerbWelcome extends StatelessWidget {
   const KerbWelcome({super.key, this.edit = false, this.goalOnly = false});
+
+  /// Change the eating out limit, or with [goalOnly] the savings goal.
   final bool edit, goalOnly;
+
   @override
-  State<KerbWelcome> createState() => _WelcomeState();
+  Widget build(BuildContext context) =>
+      edit ? TargetsForm(goal: goalOnly) : const FirstRun();
 }
 
-class _WelcomeState extends State<KerbWelcome> {
-  late int step = widget.goalOnly
-      ? 4
-      : widget.edit
-          ? 3
-          : 0;
-  final food = TextEditingController();
-  final other = TextEditingController();
-  DateTime? by;
-  final goal = TextEditingController();
-  int day = DateTime.sunday;
-  bool busy = true;
-  String? error;
+class FirstRun extends StatefulWidget {
+  const FirstRun({super.key, this.prepare, this.finish});
+
+  /// Create the default categories, and open the app. Tests replace them.
+  final Future<void> Function()? prepare, finish;
 
   @override
-  void initState() {
-    super.initState();
-    load();
-  }
+  State<FirstRun> createState() => _FirstRunState();
+}
 
-  Future<void> load() async {
-    try {
-      if (!widget.edit) await initializeDefaultDatabase();
-      final targets =
-          Targets.fromJson(await KerbStore.instance.getJson(Targets.key));
-      if (!mounted) return;
-      by = targets.by;
-      if (targets.other > 0)
-        other.text = (targets.other / 100).toStringAsFixed(2);
-      day = targets.day;
-      food.text = (targets.food / 100).toStringAsFixed(2);
-      if (targets.goal != null) {
-        goal.text = (targets.goal! / 100).toStringAsFixed(2);
-      }
-      setState(() {
-        busy = false;
-        error = null;
-      });
-    } catch (_) {
-      if (mounted) setState(() => error = 'Could not load setup. Try again.');
-    }
-  }
+class _FirstRunState extends State<FirstRun> {
+  bool _busy = false, _failed = false;
 
-  @override
-  void dispose() {
-    food.dispose();
-    other.dispose();
-    goal.dispose();
-    super.dispose();
-  }
-
-  Future<void> next({bool skip = false}) async {
-    if (busy || error != null && step == 0) return;
-    if (step == 4 &&
-            other.text.trim().isNotEmpty &&
-            targetPence(other.text) == null ||
-        step >= 3 && targetPence(food.text) == null ||
-        step == 4 &&
-            goal.text.trim().isNotEmpty &&
-            (targetPence(goal.text) ?? 0) == 0) {
-      setState(() => error = 'Enter pounds with up to two decimal places.');
-      return;
-    }
+  Future<void> _open() async {
     setState(() {
-      busy = true;
-      error = null;
+      _busy = true;
+      _failed = false;
     });
     try {
-      if (!skip && (step == 1 || step == 2)) {
-        await Navigator.of(context).push(MaterialPageRoute<void>(
-            builder: (_) => step == 1
-                ? const MonzoSettingsPage()
-                : const PaydaySettingsPage()));
-      }
-      if (!mounted) return;
-      if (step < 4) {
-        setState(() {
-          step++;
-          busy = false;
-        });
-        return;
-      }
-      final store = KerbStore.instance;
-      await store.setJson(
-          Targets.key,
-          Targets(
-                  other: targetPence(other.text) ?? 0,
-                  by: goal.text.trim().isEmpty ? null : by,
-                  day: day,
-                  food: targetPence(food.text)!,
-                  goal: targetPence(goal.text))
-              .toJson());
+      await (widget.prepare ?? initializeDefaultDatabase)();
+      final KerbStore store = KerbStore.instance;
       if (await store.getString('started') == null) {
         await store.setString('started', DateTime.now().toIso8601String());
       }
-      kerbBudgetSettingsChanged.value++;
-      if (!mounted) return;
-      if (widget.edit) {
-        Navigator.of(context).pop();
-      } else {
-        await updateSettings('hasOnboarded', true,
-            pagesNeedingRefresh: [], updateGlobalState: true);
-      }
+      await (widget.finish ??
+          () => updateSettings('hasOnboarded', true,
+              pagesNeedingRefresh: [], updateGlobalState: true))();
     } catch (_) {
-      if (mounted) {
-        setState(() {
-          busy = false;
-          error = 'Could not save setup. Try again.';
-        });
-      }
+      if (mounted) setState(() => _failed = true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final ThemeData theme = Theme.of(context);
+    Widget point(IconData icon, String text) => Padding(
+        padding: const EdgeInsets.only(bottom: 16),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Icon(icon, color: theme.colorScheme.primary),
+          const SizedBox(width: 12),
+          Expanded(child: Text(text, style: theme.textTheme.bodyLarge)),
+        ]));
     return Scaffold(
-        appBar: AppBar(
-            title: const Text('Kerb'),
-            leading: !widget.goalOnly && step > (widget.edit ? 3 : 0)
-                ? BackButton(
-                    onPressed: busy
-                        ? () {}
-                        : () => setState(() {
-                              step--;
-                              error = null;
-                            }))
-                : null),
         body: SafeArea(
             child: ListView(padding: const EdgeInsets.all(24), children: [
-          LinearProgressIndicator(
-              value: widget.edit ? (step - 2) / 2 : (step + 1) / 5),
-          const SizedBox(height: 48),
-          if (step == 0)
-            const Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: Image(
-                    image: AssetImage('assets/icon/icon-small.png'),
-                    height: 72,
-                    semanticLabel: 'Kerb'))
-          else
-            Icon(
-                const [
-                  Icons.savings_outlined,
-                  Icons.account_balance,
-                  Icons.calendar_today,
-                  Icons.restaurant,
-                  Icons.flag_outlined
-                ][step],
-                size: 64,
-                color: theme.colorScheme.primary),
-          const SizedBox(height: 24),
+      const SizedBox(height: 48),
+      const Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: Image(
+              image: AssetImage('assets/icon/icon-small.png'),
+              height: 72,
+              semanticLabel: 'Kerb')),
+      const SizedBox(height: 24),
+      Text('Welcome to Kerb', style: theme.textTheme.headlineMedium),
+      const SizedBox(height: 24),
+      point(Icons.payments_outlined, 'What’s safe to spend each day'),
+      point(Icons.restaurant, 'How much goes on eating out and other wants'),
+      point(Icons.savings_outlined, 'What you could save instead'),
+      Text(
+          'Nothing to fill in now. Kerb will suggest one thing at a time, and '
+          'you can skip any of it.',
+          style: theme.textTheme.bodyLarge
+              ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+      const SizedBox(height: 24),
+      if (_failed)
+        Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Text('Kerb couldn’t get ready. Try again.',
+                style: TextStyle(color: theme.colorScheme.error))),
+      FilledButton(
+          onPressed: _busy ? null : _open, child: const Text('Open Kerb')),
+    ])));
+  }
+}
+
+class TargetsForm extends StatefulWidget {
+  const TargetsForm({super.key, this.goal = false});
+
+  /// The savings goal rather than the eating out limit.
+  final bool goal;
+
+  @override
+  State<TargetsForm> createState() => _TargetsFormState();
+}
+
+class _TargetsFormState extends State<TargetsForm> {
+  final _amount = TextEditingController(), _other = TextEditingController();
+  Targets? _saved;
+  DateTime? _by;
+  int _day = DateTime.sunday;
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _amount.dispose();
+    _other.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final Targets t =
+          Targets.fromJson(await KerbStore.instance.getJson(Targets.key));
+      if (!mounted) return;
+      String pounds(int? pence) =>
+          pence == null ? '' : (pence / 100).toStringAsFixed(2);
+      _amount.text = pounds(widget.goal ? t.goal : t.food);
+      _other.text = pounds(t.other == 0 ? null : t.other);
+      setState(() {
+        _saved = t;
+        _by = t.by;
+        _day = t.day;
+        _error = null;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Could not load this. Try again.');
+    }
+  }
+
+  Future<void> _save() async {
+    final Targets t = _saved!;
+    final int? amount = targetPence(_amount.text);
+    final bool noAmount = _amount.text.trim().isEmpty;
+    final int? other =
+        _other.text.trim().isEmpty ? 0 : targetPence(_other.text);
+    final bool ok = widget.goal
+        ? (noAmount || (amount ?? 0) > 0) && other != null
+        : amount != null;
+    if (!ok) {
+      setState(() => _error = 'Enter pounds, such as 25 or 25.50.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final Targets next = widget.goal
+          ? Targets(
+              food: t.food,
+              day: t.day,
+              goal: amount,
+              by: noAmount ? null : _by,
+              other: other!)
+          : Targets(
+              food: amount!, day: _day, goal: t.goal, by: t.by, other: t.other);
+      await KerbStore.instance.setJson(Targets.key, next.toJson());
+      kerbBudgetSettingsChanged.value++;
+      if (mounted) Navigator.of(context).pop();
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = 'That didn’t save. Try again.';
+        });
+      }
+    }
+  }
+
+  Future<void> _pickDate() async {
+    final DateTime now = DateTime.now();
+    final DateTime? picked = await showDatePicker(
+        context: context,
+        firstDate: DateUtils.dateOnly(now),
+        lastDate: DateTime(now.year + 75, 12, 31),
+        initialDate: _by != null && _by!.isAfter(now) ? _by : now);
+    if (mounted && picked != null) setState(() => _by = picked);
+  }
+
+  Widget _money(TextEditingController controller, String label,
+          {String? helper}) =>
+      TextField(
+          controller: controller,
+          enabled: !_busy,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: InputDecoration(
+              border: const OutlineInputBorder(),
+              prefixText: '£ ',
+              helperText: helper,
+              helperMaxLines: 4,
+              labelText: label));
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final bool goal = widget.goal;
+    const SizedBox gap = SizedBox(height: 20);
+    return Scaffold(
+        appBar: AppBar(title: Text(goal ? 'Savings goal' : 'Eating out limit')),
+        body: SafeArea(
+            child: ListView(padding: const EdgeInsets.all(24), children: [
           Text(
-              const [
-                'Welcome to Kerb',
-                'Connect Monzo',
-                'Set your payday',
-                'Weekly food out limit',
-                'Savings goal'
-              ][step],
-              style: theme.textTheme.headlineMedium),
-          const SizedBox(height: 12),
-          Text(
-              const [
-                'Kerb tracks your spending, helps you cut takeaways and shows how much you can save.',
-                'Import spending read-only. Approve in Monzo within five minutes to get your full history.',
-                'Choose when you get paid and enter your expected pay.',
-                'Include takeaways, work lunches and coffees. Set £0 for a no-spend week.',
-                'Set a target to work towards, or leave this blank for now.'
-              ][step],
+              goal
+                  ? 'Kerb shows how far off it is and what to put away.'
+                  : 'Kerb warns you when takeaways, work lunches and coffees '
+                      'get near this. £0 means a no-spend week.',
               style: theme.textTheme.bodyLarge),
-          const SizedBox(height: 24),
-          if (step >= 3)
-            TextField(
-                key: ValueKey(step),
-                controller: step == 3 ? food : goal,
-                enabled: !busy,
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
-                decoration: InputDecoration(
-                    border: const OutlineInputBorder(),
-                    prefixText: '£ ',
-                    labelText: step == 3 ? 'Weekly limit' : 'Goal (optional)')),
-          if (step == 4) ...[
-            Wrap(children: [
-              TextButton.icon(
-                  icon: const Icon(Icons.calendar_month),
-                  label: Text(by == null
-                      ? 'Add a target date (optional)'
-                      : MaterialLocalizations.of(context)
-                          .formatMediumDate(by!)),
-                  onPressed: () async {
-                    final now = DateTime.now();
-                    final picked = await showDatePicker(
-                        context: context,
-                        firstDate: DateUtils.dateOnly(now),
-                        lastDate: DateTime(now.year + 75, 12, 31),
-                        initialDate: by != null && by!.isAfter(now) ? by : now);
-                    if (mounted && picked != null) setState(() => by = picked);
-                  }),
-              if (by != null)
-                TextButton(
-                    onPressed: () => setState(() => by = null),
-                    child: const Text('Clear date')),
-            ]),
-            TextField(
-                controller: other,
-                enabled: !busy,
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(
-                    labelText: 'Other savings',
-                    prefixText: '£ ',
-                    border: OutlineInputBorder())),
-            const Text(
-                'Mark money saved outside Monzo pots here. Enter the current total. Kerb adds active pots automatically.'),
+          gap,
+          if (_saved != null) ...[
+            _money(_amount, goal ? 'Goal' : 'Limit each week',
+                helper: goal ? 'Leave empty for no goal' : null),
+            if (goal) ...[
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Wrap(children: [
+                  TextButton.icon(
+                      icon: const Icon(Icons.calendar_month),
+                      label: Text(_by == null
+                          ? 'Add a target date (optional)'
+                          : MaterialLocalizations.of(context)
+                              .formatMediumDate(_by!)),
+                      onPressed: _busy ? null : _pickDate),
+                  if (_by != null)
+                    TextButton(
+                        onPressed: () => setState(() => _by = null),
+                        child: const Text('Clear date')),
+                ]),
+              ),
+              gap,
+              _money(_other, 'Savings outside Monzo (optional)',
+                  helper: 'The total now. Kerb adds your Monzo pots itself.'),
+            ] else ...[
+              gap,
+              DropdownButtonFormField<int>(
+                  value: _day,
+                  decoration: const InputDecoration(
+                      border: OutlineInputBorder(),
+                      labelText: 'Week starts on',
+                      helperText: 'Kerb reminds you to meal prep that day'),
+                  items: [
+                    for (final (i, name) in weekdays.indexed)
+                      DropdownMenuItem(value: i + 1, child: Text(name))
+                  ],
+                  onChanged: _busy ? null : (v) => _day = v ?? _day),
+            ],
+            gap,
           ],
-          if (step == 3)
-            DropdownButtonFormField<int>(
-                value: day,
-                decoration: const InputDecoration(
-                    labelText: 'Meal prep day · week starts'),
-                items: [
-                  for (final (i, name) in weekdays.indexed)
-                    DropdownMenuItem(value: i + 1, child: Text(name))
-                ],
-                onChanged: (v) => setState(() => day = v ?? day)),
-          if (error != null)
-            Text(error!, style: TextStyle(color: theme.colorScheme.error)),
-          const SizedBox(height: 24),
+          if (_error != null)
+            Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text(_error!,
+                    style: TextStyle(color: theme.colorScheme.error))),
           FilledButton(
-              onPressed: busy ? (error == null ? null : load) : next,
-              child: Text(busy && error != null
-                  ? 'Retry'
-                  : [
-                      'Get started',
-                      'Connect Monzo',
-                      'Set up payday',
-                      'Continue',
-                      widget.edit ? 'Save' : 'Open Kerb'
-                    ][step])),
-          if (step == 1 || step == 2)
-            TextButton(
-                onPressed: busy ? null : () => next(skip: true),
-                child: const Text('Skip for now')),
+              onPressed: _busy ? null : (_saved == null ? _load : _save),
+              child: Text(_saved == null && _error != null ? 'Retry' : 'Save')),
         ])));
   }
 }
