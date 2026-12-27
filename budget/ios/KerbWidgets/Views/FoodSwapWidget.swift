@@ -47,10 +47,10 @@ struct SwapState {
     }
   }
 
-  /// "£91 more to keep at £25 a week".
+  /// "You'd have kept £91 at £25 a week".
   func kept(_ swap: KerbSnapshot.Swap) -> String? {
     guard let kept = swap.couldHaveKept, kept > 0 else { return nil }
-    return ["\(KerbMoney.tidy(kept)) more to keep", swap.limitLabel].compactMap { $0 }.joined(separator: " ")
+    return ["You'd have kept \(KerbMoney.tidy(kept))", swap.limitLabel].compactMap { $0 }.joined(separator: " ")
   }
 }
 

@@ -226,7 +226,7 @@ struct FoodBars: View {
                 .privacySensitive()
               RoundedRectangle(cornerRadius: 4, style: .continuous)
                 .fill(now ? kerb.want : kerb.want.opacity(0.35))
-                .frame(height: max(3, (space.size.height - 15) * CGFloat(bar.total) / CGFloat(most)))
+                .frame(height: max(3, (space.size.height - 17) * CGFloat(bar.total) / CGFloat(most)))
                 .widgetAccentable(now)
             }
             .frame(width: space.size.width)
