@@ -65,22 +65,86 @@ class InitializeBiometrics extends StatefulWidget {
   final Widget child;
   const InitializeBiometrics({required this.child, super.key});
 
+  @visibleForTesting
+  static DateTime Function() clock = DateTime.now; // Kerb
+
   @override
   State<InitializeBiometrics> createState() => _InitializeBiometricsState();
 }
 
-class _InitializeBiometricsState extends State<InitializeBiometrics> {
+class _InitializeBiometricsState extends State<InitializeBiometrics>
+    with WidgetsBindingObserver {
+  // Kerb: iOS keeps the app open for days, so asking only at launch hardly ever
+  // asked. It locks again after this long away; shorter trips, such as
+  // approving in the Monzo app, don't.
+  static const Duration lockAfter = Duration(minutes: 1);
+
   AuthResult authResult = AuthResult.waiting;
+
+  /// The app has been unlocked since launch, so its pages exist and stay as
+  /// they were under the lock.
+  bool opened = false;
+
+  /// Hides the figures in the app switcher.
+  bool covered = false;
+  bool checking = false;
+  DateTime? leftAt;
+
+  bool get lockOn => appStateSettings["requireAuth"] == true;
+  bool get locked => lockOn && authResult != AuthResult.authenticated;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     Future.delayed(Duration.zero, () async {
       _biometricCheck();
     });
   }
 
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!lockOn) {
+      if (covered) setState(() => covered = false);
+      return;
+    }
+    if (state == AppLifecycleState.paused) {
+      leftAt ??= InitializeBiometrics.clock();
+    }
+    if (state != AppLifecycleState.resumed) {
+      if (!covered) setState(() => covered = true);
+      return;
+    }
+    final DateTime? left = leftAt;
+    leftAt = null;
+    final Duration away =
+        left == null ? Duration.zero : InitializeBiometrics.clock().difference(left);
+    setState(() {
+      covered = false;
+      // Also ask again if he left without getting past the lock.
+      if (!checking &&
+          (away >= lockAfter || away.isNegative || locked && left != null)) {
+        authResult = AuthResult.waiting;
+      }
+    });
+    if (authResult == AuthResult.waiting && !checking) {
+      FocusManager.instance.primaryFocus?.unfocus();
+      _biometricCheck();
+    }
+  }
+
   _biometricCheck() async {
+    if (checking) return;
+    checking = true;
     AuthResult result = await checkBiometrics();
+    checking = false;
+    if (!mounted) return;
     setState(() {
       authResult = result;
     });
@@ -115,12 +179,27 @@ class _InitializeBiometricsState extends State<InitializeBiometrics> {
     });
   }
 
+  // Kerb: the lock sits on top of the app instead of replacing it, so whatever
+  // he was doing is still there once he's back in.
   @override
   Widget build(BuildContext context) {
-    if (appStateSettings["requireAuth"] == false) {
-      return widget.child;
-    }
-    Widget child = Scaffold(
+    if (!locked) opened = true;
+    final bool hide = locked || lockOn && covered;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (opened)
+          KeyedSubtree(
+            key: const ValueKey("app"),
+            child: ExcludeSemantics(excluding: hide, child: widget.child),
+          ),
+        if (hide) KeyedSubtree(key: const ValueKey("lock"), child: _lock()),
+      ],
+    );
+  }
+
+  Widget _lock() {
+    return Scaffold(
       resizeToAvoidBottomInset: false,
       body: Tappable(
         onTap: () async {
@@ -174,18 +253,6 @@ class _InitializeBiometricsState extends State<InitializeBiometrics> {
           ],
         ),
       ),
-    );
-    if (authResult == AuthResult.authenticated) {
-      child = SizedBox(key: ValueKey(1), child: widget.child);
-    }
-    return AnimatedSwitcher(
-      duration: Duration(milliseconds: 500),
-      switchInCurve: Curves.easeInOut,
-      switchOutCurve: Curves.easeInOut,
-      transitionBuilder: (Widget child, Animation<double> animation) {
-        return FadeScaleTransition(animation: animation, child: child);
-      },
-      child: child,
     );
   }
 }
