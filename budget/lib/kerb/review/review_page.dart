@@ -1,6 +1,10 @@
 import 'dart:convert';
 import 'package:budget/kerb/food/food.dart';
 import 'package:budget/kerb/food/food_app.dart';
+import 'package:budget/kerb/bills/bills_store.dart';
+import 'package:budget/kerb/glance/glance_math.dart';
+import 'package:budget/kerb/home/kerb_amount.dart' show paymentCount;
+import 'package:budget/kerb/home/recent_view.dart' show kindWord;
 import 'dart:math' as math;
 import 'package:budget/kerb/kerb_store.dart';
 import 'package:budget/kerb/monzo/monzo_app.dart';
@@ -15,7 +19,11 @@ import 'package:intl/intl.dart';
 String gbp(int amount) => formatGbpCompact(amount / 100);
 
 class ReviewPage extends StatefulWidget {
-  const ReviewPage({super.key});
+  const ReviewPage({super.key, this.sortFirst = false});
+
+  /// Opened to sort merchants, so they come before the year's figures.
+  final bool sortFirst;
+
   @override
   State<ReviewPage> createState() => _ReviewState();
 }
@@ -27,6 +35,11 @@ class _ReviewState extends State<ReviewPage> {
   Map<String, dynamic> choices = {}, renew = {};
   String? message;
   bool busy = true;
+
+  /// How Kerb sorts each payment, and the merchants in the order they had
+  /// when the page opened, so answering one doesn't move the others.
+  Sorter? sorter;
+  List<String> order = [];
   DateTime now = DateTime.now();
 
   @override
@@ -42,6 +55,16 @@ class _ReviewState extends State<ReviewPage> {
       rules = await loadRules();
       choices = await store.getJson(choicesKey) ?? {};
       renew = await store.getJson(renewKey) ?? {};
+      // Reads [choices] live, so an answer shows at once.
+      final Sorter sorted = sorter =
+          Sorter(data, choices, rules, bills: await BillsStore().load());
+      final ranked = rank(data).where((m) => m.key.isNotEmpty);
+      order = [
+        for (final m in ranked)
+          if (sorted.merchantKind(m) == null) m.key,
+        for (final m in ranked)
+          if (sorted.merchantKind(m) != null) m.key,
+      ];
     } catch (_) {
       message = 'Could not load your ledger. Please retry.';
     } finally {
@@ -109,7 +132,8 @@ class _ReviewState extends State<ReviewPage> {
 
   Widget merchantRow(Merchant m) => ListTile(
       title: Text(m.name),
-      subtitle: Text('${m.visits.length} visits · ${gbp(m.average)} average'),
+      subtitle: Text(
+          '${paymentCount(m.visits.length)} · ${gbp(m.average)} average'),
       trailing: Text(gbp(m.total)),
       onTap: () => details(m.name, m.visits));
 
@@ -120,9 +144,12 @@ class _ReviewState extends State<ReviewPage> {
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('${m.name} · ${gbp(m.total)}',
                 style: Theme.of(context).textTheme.titleMedium),
+            if (sorter?.guessed(m.visits.first) ?? false)
+              Text(kindWord(sorter!.merchantKind(m), guessed: true),
+                  style: Theme.of(context).textTheme.bodySmall),
             Wrap(spacing: 6, children: [
               FilterChip(
-                  label: const Text('Tag food out'),
+                  label: const Text('Tag eating out'),
                   selected: rules.tags.contains(m.key),
                   onSelected: (on) async {
                     setState(() {
@@ -153,6 +180,19 @@ class _ReviewState extends State<ReviewPage> {
                     })
             ])
           ])));
+
+  List<Widget> sorting(YearReview review) {
+    final byKey = {for (final m in review.merchants) m.key: m};
+    return [
+      heading('Need, want or waste?'),
+      const Text(
+          'Kerb sorts most of these itself, so only change what looks wrong. '
+          'Your choice covers past and future payments to the same place. '
+          'Tap again to clear.'),
+      for (final key in order)
+        if (byKey[key] case final Merchant m) classify(m),
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -201,6 +241,7 @@ class _ReviewState extends State<ReviewPage> {
                       const Text(
                           'Connect Monzo or export a CSV from Statements in Monzo, then import it here.'),
                     if (data.isNotEmpty) ...[
+                      if (widget.sortFirst) ...sorting(review),
                       Card(
                           color: theme.colorScheme.primaryContainer,
                           child: Padding(
@@ -214,7 +255,7 @@ class _ReviewState extends State<ReviewPage> {
                                     Text(
                                         'In ${gbp(review.totalIn)}  ·  Out ${gbp(review.totalOut)}'),
                                     Text(
-                                        'Food out ${gbp(review.foodTotal)}  ·  Waste ${gbp(review.waste)}'),
+                                        'Eating out ${gbp(review.foodTotal)}  ·  Waste ${gbp(review.waste)}'),
                                   ]))),
                       Text(
                           '${review.periods} of 12 months have entries. This month is in progress. Credits include refunds.'),
@@ -307,7 +348,7 @@ class _ReviewState extends State<ReviewPage> {
                                         '${i.toString().padLeft(2, '0')}:00'),
                                     trailing: Text(gbp(n)),
                                     onTap: () => details(
-                                        'Food out',
+                                        'Eating out',
                                         review.food
                                             .where((e) => e.when.hour == i)))
                           ]),
@@ -341,12 +382,7 @@ class _ReviewState extends State<ReviewPage> {
                           Text(
                               '${DateFormat('MMM').format(m.start)} ${gbp(m.waste)}')
                       ]),
-                      heading('Need, want or waste?'),
-                      const Text(
-                          'Your choice applies to past and future purchases from the same merchant. Tap again to clear.'),
-                      ...review.merchants
-                          .where((m) => m.key.isNotEmpty)
-                          .map(classify),
+                      if (!widget.sortFirst) ...sorting(review),
                     ]
                   ])));
   }

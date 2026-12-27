@@ -38,7 +38,9 @@ Future<List<Entry>> readEntries(DateTime start, DateTime now) async {
     final name = (r?.merchant ?? t.name).trim();
     entries.add(Entry(date, name.isEmpty ? 'Unnamed' : name,
         cats[t.categoryFk] ?? 'Other', (t.amount * 100).round(),
-        source: r?.sourceCategory, categoryId: t.categoryFk));
+        source: r?.sourceCategory,
+        categoryId: t.categoryFk,
+        pk: t.transactionPk));
   }
   return entries..sort((a, b) => b.when.compareTo(a.when));
 }

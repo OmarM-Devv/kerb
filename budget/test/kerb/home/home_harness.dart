@@ -14,6 +14,7 @@ import 'package:budget/kerb/home/home_summary_math.dart';
 import 'package:budget/kerb/home/home_view.dart';
 import 'package:budget/kerb/home/kerb_amount.dart';
 import 'package:budget/kerb/home/kerb_home_summary_view.dart';
+import 'package:budget/kerb/home/setup_view.dart';
 import 'package:budget/kerb/monzo/monzo_service.dart';
 import 'package:budget/kerb/payday/dates.dart';
 import 'package:budget/kerb/payday/kerb_data.dart';
@@ -54,15 +55,17 @@ Entry want(int day, String name, int pence) =>
     pay(DateTime(2025, 12, day), name, pence, 'Eating out', '1');
 Entry need(int day, String name, int pence) =>
     pay(DateTime(2025, 12, day), name, pence, 'Groceries', '2');
-Entry unsorted(int day, String name, int pence) =>
-    pay(DateTime(2025, 12, day), name, pence, 'Shopping', '3');
 
-/// Wants £186.40, needs £412.85, not sorted £38.90.
+/// From £20: Kerb takes anything smaller for a want.
+Entry unsorted(int day, String name, int pence) =>
+    pay(DateTime(2025, 12, day), name, pence, 'General', 'general-pk');
+
+/// Wants £186.40, needs £412.85, not sorted £72.90.
 List<Entry> usual() => [
       want(16, 'Daily Grind', 560),
       need(15, 'Green Basket', 2715),
       want(15, 'Corner Kitchen', 1600),
-      unsorted(14, 'Harbour Stores', 1890),
+      unsorted(14, 'Harbour Stores', 2790),
       Entry(DateTime(2025, 12, 14, 7), 'A Friend', 'Transfers', 1200),
       for (int i = 0; i < 8; i++) want(i + 1, 'Daily Grind', 275),
       for (int i = 0; i < 5; i++) want(i + 2, 'Corner Kitchen', 772),
@@ -75,19 +78,21 @@ List<Entry> usual() => [
       want(3, 'Blue Door', 500),
       want(3, 'Little Fern', 400),
       need(2, 'Green Basket', 38570),
-      unsorted(2, 'Harbour Stores', 1300),
-      unsorted(2, 'Odds and Ends', 700),
+      unsorted(2, 'Harbour Stores', 2400),
+      unsorted(2, 'Odds and Ends', 2100),
       pay(DateTime(2025, 11, 1), 'Corner Kitchen', 15440, 'Eating out', '1'),
     ];
 
 GlanceData glanceOf(List<Entry> entries,
-        [Map<String, dynamic> choices = const {}]) =>
+        [Map<String, dynamic> choices = const {},
+        Set<String> skipped = const {}]) =>
     computeGlance(
         entries: entries,
         choices: choices,
         rules: rules,
         period: period,
         previousPeriod: previous,
+        skipped: skipped,
         now: now);
 
 MonzoStatus status(MonzoPhase phase, {DateTime? last}) =>
@@ -121,6 +126,9 @@ class FakeHome extends StatefulWidget {
       this.monzo,
       this.billsShort = false,
       this.toCheck,
+      this.step,
+      this.facts = const SetupFacts(
+          payday: PaydaySettings(expectedIncome: 1000), bills: 2),
       this.opened});
 
   final List<Entry> entries;
@@ -128,6 +136,8 @@ class FakeHome extends StatefulWidget {
   final HomeSummaryData? summary;
   final MonzoStatus? monzo;
   final ValueNotifier<int>? toCheck;
+  final SetupStep? step;
+  final SetupFacts facts;
   final void Function(String page)? opened;
 
   @override
@@ -138,7 +148,11 @@ class FakeHomeState extends State<FakeHome> {
   final Map<String, dynamic> choices = {};
   bool failNext = false;
 
-  late final AskSession ask = AskSession((key, choice) async {
+  final Set<String> skipped = {};
+
+  late final AskSession ask = AskSession(
+      skip: (key) async => setState(() => skipped.add(key)),
+      (key, choice) async {
     if (failNext) {
       failNext = false;
       throw StateError('fake');
@@ -180,15 +194,27 @@ class FakeHomeState extends State<FakeHome> {
             ),
           ),
           KerbHomeView(
-            data: widget.loaded ? glanceOf(widget.entries, choices) : null,
+            data: widget.loaded ? glanceOf(widget.entries, choices, skipped) : null,
             status: monzo,
             entries: widget.entries,
             now: now,
             ask: ask,
             kindOf: (e) => kindOf(e, choices, rules),
+            guessed: (e) => savedChoice(e, choices) == null,
+            nextStep: widget.step == null
+                ? null
+                : NextStepCard(
+                    step: widget.step!,
+                    onOpen: open('step'),
+                    onSkip: open('skip')),
+            onEntry: (e) => open('pay ${e.name}')(),
+            onMerchant: (m) => open('shop ${m.name}')(),
+            onSort: open('sort'),
+            onSkipBank: open('skip bank'),
             billsShort: widget.billsShort,
             safeToSpend: KerbHomeSummaryCard(
                 data: widget.summary ?? budget(),
+                offerSetup: widget.step == null,
                 onOpenPayday: open('payday'),
                 onOpenCaps: open('caps')),
             toCheck: widget.toCheck,
@@ -205,8 +231,11 @@ class FakeHomeState extends State<FakeHome> {
             ],
             fund: const KerbCardTheme(child: FundCard(fund: null)),
             bills: const KerbCardTheme(child: BillsCard(plan: null)),
-            settings: const [
-              SizedBox(height: 56, child: Text('settings rows'))
+            settings: [
+              SettingsList(
+                  facts: widget.facts,
+                  bank: monzo.phase,
+                  onOpen: (page) => open(page.name)())
             ],
             onReview: open('review'),
             onConnect: open('connect'),
@@ -221,10 +250,12 @@ class FakeHomeState extends State<FakeHome> {
   }
 }
 
-/// A 390x844 phone. Any overflow fails the test.
+/// A 390x844 phone unless told otherwise. Any overflow fails the test.
 Future<void> pumpHome(WidgetTester tester, Widget home,
-    {bool dark = false, double scale = 1}) async {
-  tester.view.physicalSize = const Size(780, 1688);
+    {bool dark = false,
+    double scale = 1,
+    Size size = const Size(390, 844)}) async {
+  tester.view.physicalSize = size * 2;
   tester.view.devicePixelRatio = 2;
   tester.platformDispatcher.textScaleFactorTestValue = scale;
   addTearDown(tester.view.reset);

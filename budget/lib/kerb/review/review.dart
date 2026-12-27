@@ -6,10 +6,13 @@ enum Choice { need, want, waste }
 
 class Entry {
   Entry(this.when, this.name, this.category, this.pence,
-      {this.source, this.categoryId = ''});
+      {this.source, this.categoryId = '', this.pk});
   final DateTime when;
   final String name, category, categoryId;
   final String? source;
+
+  /// The app's own id for this payment, to change or open it.
+  final String? pk;
   final int pence;
   late final key = normaliseMerchant(name);
   int get spent => math.max(0, -pence);

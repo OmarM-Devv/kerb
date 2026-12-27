@@ -106,6 +106,7 @@ class KerbRow extends StatelessWidget {
     required this.colors,
     this.moneyIn = false,
     this.first = false,
+    this.onTap,
   });
 
   final String name, detail;
@@ -115,6 +116,7 @@ class KerbRow extends StatelessWidget {
 
   /// No line above.
   final bool first;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -137,8 +139,12 @@ class KerbRow extends StatelessWidget {
     );
     return Semantics(
       container: true,
+      button: onTap != null,
+      onTap: onTap,
       label: '$name, $detail, ${moneyIn ? '+' : ''}${formatGbp(pence / 100)}',
-      child: ExcludeSemantics(
+      excludeSemantics: true,
+      child: InkWell(
+        onTap: onTap,
         child: Row(children: [
           Container(
             width: 36,
@@ -254,7 +260,9 @@ class KerbPlanRow extends StatelessWidget {
     final Widget? amount = value == null
         ? null
         : KerbText(value!, 15, 20,
-            bold: true, color: alert ? c.alertInk : null);
+            bold: true,
+            color: alert ? c.alertInk : null,
+            align: large ? null : TextAlign.end);
     return MergeSemantics(
       child: Semantics(
         button: true,
@@ -280,7 +288,11 @@ class KerbPlanRow extends StatelessWidget {
               ),
               if (!large && amount != null) ...[
                 const SizedBox(width: 12),
-                amount,
+                // Never more than half, or a small phone runs out of room.
+                ConstrainedBox(
+                    constraints: BoxConstraints(
+                        maxWidth: MediaQuery.sizeOf(context).width * 0.45),
+                    child: amount),
               ],
               const SizedBox(width: 4),
               const KerbChevron(),
@@ -298,10 +310,14 @@ class KerbButton extends StatelessWidget {
       required this.color,
       required this.ink,
       this.width,
+      this.ticked = false,
       this.onTap});
   final String label;
   final Color color, ink;
   final double? width;
+
+  /// The answer it has now.
+  final bool ticked;
   final VoidCallback? onTap;
 
   @override
@@ -321,8 +337,15 @@ class KerbButton extends StatelessWidget {
                 child: Center(
                   widthFactor: 1,
                   heightFactor: 1,
-                  child: KerbText(label, 16, 22,
-                      bold: true, color: ink, align: TextAlign.center),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    if (ticked) ...[
+                      Icon(Icons.check_rounded, size: 18, color: ink),
+                      const SizedBox(width: 6),
+                    ],
+                    Flexible(
+                        child: KerbText(label, 16, 22,
+                            bold: true, color: ink, align: TextAlign.center)),
+                  ]),
                 ),
               ),
             ),

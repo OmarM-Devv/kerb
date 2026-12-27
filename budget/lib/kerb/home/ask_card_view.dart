@@ -1,5 +1,5 @@
 // Kerb: one optional question on the home screen, "Is this a need or a want?"
-// Once answered, nothing more is asked until the app is next opened.
+// Once answered or skipped, nothing more is asked until the app is next opened.
 
 import 'dart:async';
 
@@ -12,10 +12,14 @@ import 'package:flutter/material.dart';
 
 /// What has been asked since the app opened. Memory only, on purpose.
 class AskSession extends ChangeNotifier {
-  AskSession(this._save);
+  AskSession(this._save, {Future<void> Function(String key)? skip})
+      : _skip = skip;
 
   /// Saves an answer for a merchant key; null takes it back.
   final Future<void> Function(String key, Choice? choice) _save;
+
+  /// Never asks about a merchant again.
+  final Future<void> Function(String key)? _skip;
 
   static const Duration undoTime = Duration(seconds: 5);
 
@@ -64,6 +68,26 @@ class AskSession extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> skip(Merchant m) async {
+    if (_busy || _closed) return;
+    _closed = true;
+    notifyListeners();
+    try {
+      await _skip?.call(m.key);
+    } catch (e) {
+      debugPrint('Kerb skip: ${e.runtimeType}');
+    }
+  }
+
+  /// The app was opened again, so one more question is fine. iOS can keep the
+  /// app in memory for days, so starting up isn't the only way it opens.
+  void reopened() {
+    if (!_closed) return;
+    _closed = false;
+    _answer = null;
+    notifyListeners();
+  }
+
   @override
   void dispose() {
     _timer?.cancel();
@@ -92,7 +116,7 @@ class AskCard extends StatelessWidget {
         KerbButton(label,
             color: color,
             ink: ink,
-            width: large ? null : 112,
+            width: large ? null : 88,
             onTap: () => session.choose(merchant, choice, onTop: onTop));
     final Widget failed =
         KerbText('That didn’t save. Try again.', 13, 17, color: c.alertInk);
@@ -133,18 +157,27 @@ class AskCard extends StatelessWidget {
                       17,
                       color: c.ink2),
                 const SizedBox(height: 12),
-                Flex(
-                  direction: large ? Axis.vertical : Axis.horizontal,
-                  mainAxisSize: large ? MainAxisSize.min : MainAxisSize.max,
-                  crossAxisAlignment: large
-                      ? CrossAxisAlignment.stretch
-                      : CrossAxisAlignment.center,
-                  children: [
+                Builder(builder: (context) {
+                  final List<Widget> buttons = [
                     button('Need', Choice.need, c.needTint, c.needInk),
-                    const SizedBox(width: 8, height: 8),
                     button('Want', Choice.want, c.wantTint, c.wantInk),
-                  ],
-                ),
+                    KerbButton('Skip',
+                        color: Colors.transparent,
+                        ink: c.actionInk,
+                        onTap: () => session.skip(merchant)),
+                  ];
+                  return large
+                      ? Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                              for (final Widget b in buttons) ...[
+                                if (b != buttons.first)
+                                  const SizedBox(height: 8),
+                                b,
+                              ]
+                            ])
+                      : Wrap(spacing: 8, runSpacing: 4, children: buttons);
+                }),
               ],
       ),
     );
