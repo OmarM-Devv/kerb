@@ -8,6 +8,12 @@ import 'package:budget/kerb/setup/targets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'caps/cap_alerts_test.dart' show FakeNotifier;
 
+class _BrokenNotifier implements CapAlertNotifier {
+  @override
+  Future<void> show(CapAlert alert, String title, String body) async =>
+      throw StateError('no permission');
+}
+
 void main() {
   final rules = FoodRules({'fake cafe'});
   final now = DateTime(2026, 3, 29, 10);
@@ -48,6 +54,63 @@ void main() {
     expect(f.snapshot()['names'], containsAll(['fake shop', 'fake cafe']));
     expect(YearReview(rows, now, isFood: rules.matches).foodTotal, 945);
   });
+  test('ways the same chains are spelt', () {
+    for (final name in [
+      'Caffè Nero', 'CAFFE NERO', "Pepe's Piri Piri", 'Pepes Piri Piri',
+      'PizzaExpress', 'Pizza Express', "Morley's", 'Morleys', "Wendy's",
+      'Wendys', "Papa John's", 'Costa', 'Costa Coffee', 'LEON', "Domino's Pizza",
+    ]) {
+      expect(FoodRules({}).matches(Entry(now, name, 'Other', -1)), isTrue,
+          reason: name);
+    }
+    for (final name in [
+      'Costa Cruises', 'Leon Fakename', 'Wendy Fakename', 'Great Eat Stores',
+      'Eaton Fake', 'Just Eatonshire', 'Pretoria Fake', 'Uber', 'Tesco',
+    ]) {
+      expect(FoodRules({}).matches(Entry(now, name, 'Other', -1)), isFalse,
+          reason: name);
+    }
+    // A bank transfer to a person is never food out.
+    expect(
+        FoodRules({}).matches(
+            Entry(now, 'Leon', 'Transfers', -1, source: 'transfers')),
+        isFalse);
+  });
+  test('refunds come off the order they were for', () {
+    Entry e(int day, int pence, [String name = 'Deliveroo']) =>
+        Entry(DateTime(2026, 3, day, 9), name, 'Other', pence);
+    // Ordered on Saturday, refunded in the new week.
+    var f = week([e(29, 2400), e(28, -2400), e(28, -900, 'Greggs')]);
+    expect((f.spent, f.last, f.visits), (0, 900, 0));
+    // Partly refunded; money back from elsewhere never counts.
+    f = week([e(29, -2400), e(29, 500), e(29, 9900, 'Greggs')]);
+    expect((f.spent, f.visits, f.monthSpent), (1900, 1, 1900));
+    // An order of the same amount if there is one, else the latest first.
+    f = week([e(20, -1000), e(22, -800), e(29, -800), e(29, 1000)]);
+    expect((f.spent, f.last), (800, 800));
+    f = week([e(22, -1000), e(29, -800), e(29, 900)]);
+    expect((f.spent, f.last), (0, 900));
+    expect(week([e(29, 1000), e(29, -800, 'Greggs')]).spent, 800);
+    expect(week([e(14, -3000), e(16, 1000)]).streak, 4);
+  });
+  test('a tap at a shop Monzo calls eating out counts before it syncs', () {
+    Entry e(int day, int pence, String name, [String? source]) =>
+        Entry(DateTime(2026, 3, day, 9), name, 'Shopping', -pence,
+            source: source, categoryId: '3');
+    final f = week([
+      e(29, 800, 'Fake Kebabs'),
+      e(20, 700, 'Fake Kebabs', 'eating_out'),
+      // Usually groceries: one meal deal doesn't make it food out.
+      e(29, 4000, 'Fake Market'),
+      e(22, 300, 'Fake Market', 'eating_out'),
+      e(16, 4000, 'Fake Market', 'groceries'),
+      e(15, 4000, 'Fake Market', 'groceries'),
+    ]);
+    expect(f.spent, 800);
+    expect(f.snapshot()['names'], contains('fake kebabs'));
+    expect(f.snapshot()['names'], isNot(contains('fake market')));
+    expect(f.rules.matches(e(30, 100, 'Fake Kebabs')), isTrue);
+  });
   test('Sunday rollover, custom day, reminder and year boundaries', () {
     expect(Targets.fromJson(null).day, 7);
     expect(prepWeek(now, 7).key, '2026-03-29');
@@ -86,6 +149,12 @@ void main() {
     }
     expect(
         notifier.titles, ['Food out: 80% of cap used', 'Food out cap reached']);
+    await CapAlertService(
+            store: InMemoryKerbStore(),
+            txns: data,
+            categories: data,
+            notifier: _BrokenNotifier())
+        .checkFood(week([lunch(29, 2500)]).status);
     await alerts.checkFood(
         FoodWeek([lunch(36, 2600)], rules, DateTime(2026, 4, 5), start, 7, 2500)
             .status);
