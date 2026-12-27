@@ -425,10 +425,11 @@ class MonzoApiClient {
   /// Walks forwards in [transactionWindow] slices. Inside each slice it pages
   /// with limit=100, passing the last id as `since` and the slice end as
   /// `before`. The last slice has no `before`, so nothing created just now is
-  /// missed. [onPage] is called with each page as it arrives.
+  /// missed, unless it should stop at [until]. [onPage] is called with each page as it arrives.
   Future<int> forEachTransactionPage(
     String accountId, {
     DateTime? since,
+    DateTime? until,
     required Future<void> Function(List<MonzoTransaction> page) onPage,
     int pageSize = 100,
     int maxPages = 5000,
@@ -440,8 +441,9 @@ class MonzoApiClient {
     final Set<String> seenIds = {};
     while (pages < maxPages) {
       final DateTime windowEnd = windowStart.add(transactionWindow);
-      final bool last = !windowEnd.isBefore(now);
-      final String? before = last ? null : rfc3339(windowEnd);
+      final bool last = !windowEnd.isBefore(until ?? now);
+      final String? before =
+          last ? (until == null ? null : rfc3339(until)) : rfc3339(windowEnd);
       String cursor = rfc3339(windowStart);
       final Set<String> seenCursors = {};
       while (pages < maxPages) {

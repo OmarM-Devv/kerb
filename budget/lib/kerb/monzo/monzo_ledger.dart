@@ -6,10 +6,13 @@
 // The DB schema is not changed: the Monzo id <-> transaction mapping lives in
 // KerbStore (see monzo_state.dart).
 
+import 'package:budget/kerb/categorise/monzo_categories.dart';
+
 class LedgerCategory {
-  const LedgerCategory({required this.pk, required this.income});
+  const LedgerCategory({required this.pk, required this.income, this.name = ""});
   final String pk;
   final bool income;
+  final String name;
 }
 
 /// Where a row came from.
@@ -77,11 +80,17 @@ abstract class MonzoLedger {
   /// Main (non-sub) categories, in display order.
   Future<List<LedgerCategory>> mainCategories();
 
-  /// Returns the pk of the expense category named [name], creating it if
-  /// missing. [knownPk] (from a previous sync) is reused while it still
-  /// exists, so renaming it in the app does not create a second one.
-  Future<String> ensureExpenseCategory(String name, String iconName,
-      {String? knownPk});
+  /// Adds one of Monzo's categories, under its own fixed pk.
+  Future<void> createCategory(MonzoCategory c);
+
+  /// Renames category [pk] if it's still called [from].
+  Future<void> renameCategory(String pk, String from, String to);
+
+  /// He deleted this category in the app.
+  Future<bool> categoryDeleted(String pk);
+
+  /// Categories a budget in the app is limited to.
+  Future<Set<String>> budgetedCategories();
 
   /// Pk of Cashew's balance-correction category (created if missing). Kerb
   /// files moves between his own accounts there; budgets ignore it.
@@ -89,6 +98,11 @@ abstract class MonzoLedger {
 
   /// Moves an existing transaction to [categoryPk]. Returns false if missing.
   Future<bool> setCategory(String pk, String categoryPk);
+
+  /// Moves rows (by pk) between categories, all or none, unless a row is no
+  /// longer in [from] or he gave it a subcategory. Doesn't count as an edit.
+  /// Returns the pks now in their new category.
+  Future<Set<String>> refile(Map<String, ({String from, String to})> moves);
 
   /// Inserts a Monzo-sourced transaction and returns its pk.
   Future<String> insertTransaction({
@@ -204,18 +218,44 @@ class InMemoryMonzoLedger implements MonzoLedger {
   }
 
   @override
-  Future<String> ensureExpenseCategory(String name, String iconName,
-      {String? knownPk}) async {
-    if (knownPk != null && categories.any((c) => c.pk == knownPk)) {
-      return knownPk;
-    }
-    for (final MapEntry<String, String> c in categoryNames.entries) {
-      if (c.value == name) return c.key;
-    }
-    final String pk = "cat-${_next++}";
-    categories.add(LedgerCategory(pk: pk, income: false));
-    categoryNames[pk] = name;
-    return pk;
+  Future<void> createCategory(MonzoCategory c) async {
+    categories.add(LedgerCategory(pk: c.pk, income: c.income, name: c.name));
+    categoryNames[c.pk] = c.name;
+  }
+
+  @override
+  Future<void> renameCategory(String pk, String from, String to) async {
+    final int i = categories.indexWhere((c) => c.pk == pk && c.name == from);
+    if (i < 0) return;
+    categories[i] =
+        LedgerCategory(pk: pk, income: categories[i].income, name: to);
+    categoryNames[pk] = to;
+  }
+
+  final Set<String> deletedCategories = {}, budgeted = {};
+
+  @override
+  Future<bool> categoryDeleted(String pk) async =>
+      deletedCategories.contains(pk);
+
+  @override
+  Future<Set<String>> budgetedCategories() async => budgeted;
+
+  @override
+  Future<Set<String>> refile(
+      Map<String, ({String from, String to})> moves) async {
+    final Set<String> done = {};
+    moves.forEach((pk, m) {
+      final LedgerTransaction? t = transactions[pk];
+      if (t == null) return;
+      if (t.categoryPk == m.from) {
+        transactions[pk] = t.copyWith(categoryPk: m.to);
+      } else if (t.categoryPk != m.to) {
+        return;
+      }
+      done.add(pk);
+    });
+    return done;
   }
 
   @override

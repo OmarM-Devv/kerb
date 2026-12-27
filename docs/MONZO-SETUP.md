@@ -104,8 +104,12 @@ screen, then log in and approve again.
 - **Apple Pay taps aren't counted twice.** If Kerb already logged a tap
   through the Shortcuts automation, the Monzo transaction is matched to that
   entry instead of being added again.
-- **Categories learn from you.** If you change the category of an imported
-  transaction, future transactions from the same merchant use your choice.
+- **Categories are Monzo's.** Each payment has the same category name in both
+  apps. If you change one in Monzo, this month or last, Kerb follows within a
+  few hours. Categories you made yourself in Monzo show as General, because
+  Monzo doesn't tell Kerb their names.
+- **What you change in Kerb wins.** Future payments from the same merchant use
+  your choice too, and changes in Monzo no longer affect them.
 - Pending transactions that settle at a different amount, such as hotels or
   fuel, are updated automatically.
 - **Check this payment:** where Kerb can't be sure, it asks on the Monzo sync
