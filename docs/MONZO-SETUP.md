@@ -24,7 +24,9 @@ your iPhone's Keychain. You can do all of it on the phone.
 - **Re-approval about every 90 days.** Strong Customer Authentication rules
   mean Monzo asks you to approve the connection again roughly every 90 days.
   When that happens, Kerb shows "Needs reconnecting": tap **Reconnect
-  Monzo** and approve again.
+  Monzo** and approve again. Kerb then only reads what's new, so it takes
+  seconds. If you've already approved it again in the Monzo app, just reopen
+  Kerb.
 - **Logins last a few hours, then refresh themselves.** Monzo access tokens
   expire after about 6 hours. Because your client is "Confidential", Kerb gets
   a refresh token and renews the login itself, so you don't have to sign in
@@ -76,7 +78,7 @@ create a new one.
    the link. Avoid in-app browsers such as Gmail's: they might not hand the
    link back to Kerb. If iOS asks "Open in Kerb?", tap **Open**.
 6. Kerb comes back to the front and shows **Approve Kerb in your Monzo
-   app**. Open the Monzo app, accept the request to allow access to your
+   app**. Tap **Open the Monzo app**, accept the request to allow access to your
    data, and confirm with Face ID or your PIN.
 7. Go back to Kerb straight away and leave it on the Monzo sync screen.
    Within a few seconds it notices the approval and starts importing your
@@ -85,8 +87,8 @@ create a new one.
 Kerb checks for approval every few seconds for about 5 minutes. If you
 approve later, just open Kerb again and it picks up from there. If more than
 5 minutes have passed since you approved, only the last 90 days can be
-imported. To get everything, tap **Disconnect**, then connect and approve
-again.
+imported. To get everything, tap **Re-import full history** on the Monzo sync
+screen, then log in and approve again.
 
 ## 3. After that
 
@@ -106,6 +108,9 @@ again.
   transaction, future transactions from the same merchant use your choice.
 - Pending transactions that settle at a different amount, such as hotels or
   fuel, are updated automatically.
+- **Check this payment:** where Kerb can't be sure, it asks on the Monzo sync
+  screen, with two buttons. If you fix the amount yourself, the question goes
+  away.
 
 ## Disconnecting and revoking
 
@@ -150,6 +155,8 @@ the last two.
 | --- | --- |
 | "Approve Kerb in your Monzo app" doesn't go away | Open the Monzo app and look for the request to allow access, or check the notification. Then come back to Kerb. |
 | "Needs reconnecting" | Monzo's roughly 90-day approval has lapsed, or the login expired. Tap **Reconnect Monzo**. |
-| "Only the last 90 days were available" | The 5-minute window had passed. Disconnect, then connect and approve again, and keep Kerb open. |
-| "Monzo login didn't complete (state mismatch)" | You opened an older email link. Tap **Connect Monzo** again and use the newest email. |
+| "Only the last 90 days were available" | The 5-minute window had passed. Tap **Re-import full history**, log in and approve again, and keep Kerb open. |
+| "That login link was from an earlier try" | You opened an older email link. Open the newest email from Monzo, or tap **Get a new link**. |
+| "Monzo didn't accept the login" | Check that the client ID and secret were pasted in full, and that the redirect URL in Kerb is exactly the one on developers.monzo.com. |
+| "Couldn't reach Monzo" | Check your internet connection. Kerb tries again the next time you open it. |
 | Email link opens Monzo's website and nothing happens | Open the link in Safari or Mail on the phone, not in another app's built-in browser. If it still fails, use the fallback page above. |

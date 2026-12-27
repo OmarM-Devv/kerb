@@ -210,6 +210,22 @@ class MonzoService {
     await refreshStatus();
   }
 
+  /// Where he creates the client ID and secret.
+  Future<bool> openDeveloperSite() =>
+      _open(Uri.parse("https://developers.monzo.com"));
+
+  /// Brings up the Monzo app, where he approves Kerb.
+  Future<bool> openMonzoApp() => _open(Uri.parse("monzo://"));
+
+  Future<bool> _open(Uri url) async {
+    try {
+      return await _launcher(url);
+    } catch (e) {
+      debugPrint("Kerb Monzo: couldn't open ${url.scheme}: ${e.runtimeType}");
+      return false;
+    }
+  }
+
   /// Opens auth.monzo.com in Safari. [fullHistory]: read everything again
   /// afterwards, not just what's new.
   Future<bool> connect({bool fullHistory = false}) async {
@@ -219,7 +235,7 @@ class MonzoService {
       _transient = MonzoPhase.waitingForLogin;
       _say("Enter your Monzo email in Safari, then open the email link on this phone.");
       await refreshStatus();
-      final bool opened = await _launcher(url);
+      final bool opened = await _open(url);
       if (!opened) {
         _transient = null;
         _say("Couldn't open Safari.");

@@ -4,6 +4,7 @@ import 'package:budget/kerb/monzo/monzo_state.dart';
 import 'package:budget/kerb/monzo/secret_store.dart';
 import 'package:budget/kerb/monzo/sync_review.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_monzo.dart';
@@ -58,6 +59,60 @@ void main() {
         findsOneWidget);
     // No network calls are made just by connecting (only Safari opens).
     expect(rig.fake.requests, isEmpty);
+  });
+
+  testWidgets('first set up: one tap opens the portal, one copies the redirect',
+      (tester) async {
+    final MonzoTestRig rig = MonzoTestRig();
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = (call.arguments as Map)['text'] as String;
+      }
+      return null;
+    });
+    await tester.pumpWidget(host(rig.service()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('monzo-developers')));
+    await tester.tap(find.byKey(const Key('monzo-copy-redirect')));
+    await tester.pumpAndSettle();
+    expect(rig.launched.single.toString(), 'https://developers.monzo.com');
+    expect(copied, 'kerb://monzo-auth');
+  });
+
+  testWidgets('a dead login puts Reconnect straight under the status',
+      (tester) async {
+    final MonzoTestRig rig = MonzoTestRig();
+    await rig.fake.connect(rig.secrets);
+    final MonzoSyncState s = await MonzoSyncState.load(rig.store);
+    s
+      ..approvedAt = rig.fake.now.subtract(const Duration(days: 90))
+      ..lastError = 'reconnect';
+    await s.save(rig.store);
+    await tester.pumpWidget(host(rig.service()));
+    await tester.pumpAndSettle();
+    expect(find.text('Needs reconnecting'), findsOneWidget);
+    expect(find.text('Reconnect Monzo'), findsOneWidget);
+    expect(
+        tester.getTopLeft(find.byKey(const Key('monzo-connect'))).dy,
+        lessThan(tester
+            .getTopLeft(find.byKey(const Key('monzo-change-credentials')))
+            .dy));
+  });
+
+  testWidgets('waiting for approval: the button opens the Monzo app',
+      (tester) async {
+    final MonzoTestRig rig = MonzoTestRig();
+    await rig.fake.connect(rig.secrets);
+    await tester.pumpWidget(host(rig.service()));
+    // The spinner never settles.
+    await tester.pump();
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('monzo-open-app')));
+    await tester.pump();
+    expect(rig.launched.single.scheme, 'monzo');
+    expect(find.text('Log in again'), findsOneWidget);
   });
 
   testWidgets('a payment Kerb was unsure about is listed until he decides',
