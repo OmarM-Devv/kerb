@@ -36,9 +36,17 @@ Future<List<Entry>> readEntries(DateTime start, DateTime now) async {
     final date = r?.created.toLocal() ?? t.dateCreated.toLocal();
     if (date.isBefore(start) || date.isAfter(now)) continue;
     final name = (r?.merchant ?? t.name).trim();
-    entries.add(Entry(date, name.isEmpty ? 'Unnamed' : name,
-        cats[t.categoryFk] ?? 'Other', (t.amount * 100).round(),
-        source: r?.sourceCategory, categoryId: t.categoryFk));
+    final category = cats[t.categoryFk] ?? 'Other';
+    // By category, so an answer about one untitled payment is only about that
+    // kind of spending.
+    entries.add(Entry(
+        date,
+        name.isEmpty ? 'Unnamed ${category.toLowerCase()}' : name,
+        category,
+        (t.amount * 100).round(),
+        source: r?.sourceCategory,
+        categoryId: t.categoryFk,
+        pk: t.transactionPk));
   }
   return entries..sort((a, b) => b.when.compareTo(a.when));
 }

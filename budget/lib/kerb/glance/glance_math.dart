@@ -1,11 +1,14 @@
 // Kerb: splits spending into needs and wants. Pure Dart, unit-tested directly.
 //
-// Uses the answers already saved per merchant in Review (Choice), then the
-// food-out rule, then a default for a few of Cashew's built-in categories.
-// Anything else is unsorted rather than guessed.
+// He should hardly ever have to sort anything. His own answer per merchant
+// (Choice) always wins; then come the eating out rule, the category, his listed
+// bills, and names Kerb knows. What's left is guessed to be a want when it's
+// small. Only a larger payment Kerb can't place stays unsorted and is asked
+// about.
 
 import 'dart:math' as math;
 
+import 'package:budget/kerb/bills/bills.dart' show Bill, ListedPayments;
 import 'package:budget/kerb/caps/caps_math.dart' show monthContaining;
 import 'package:budget/kerb/categorise/categoriser.dart';
 import 'package:budget/kerb/food/food.dart' show FoodRules;
@@ -15,9 +18,8 @@ import 'package:budget/kerb/payday/kerb_data.dart';
 import 'package:budget/kerb/payday/payday_math.dart';
 import 'package:budget/kerb/review/review.dart';
 
-/// Left out on purpose, so unsorted: Shopping (where Monzo's "general" and
-/// unrecognised Apple Pay taps land), Work, and Kerb's Transfers category
-/// (which can hold rent).
+/// Categories that settle it, by id. Shopping isn't here because Monzo's
+/// "general" used to land in it.
 const Map<String, Choice> categoryDefaults = {
   CashewDefaultCategory.dining: Choice.want,
   CashewDefaultCategory.groceries: Choice.need,
@@ -27,17 +29,99 @@ const Map<String, Choice> categoryDefaults = {
   CashewDefaultCategory.gifts: Choice.want,
   CashewDefaultCategory.beauty: Choice.want,
   CashewDefaultCategory.travel: Choice.want,
+  CashewDefaultCategory.work: Choice.need,
 };
 
-/// Null means unsorted.
-Choice? kindOf(Entry e, Map<String, dynamic> choices, FoodRules rules) {
-  if (e.key.isNotEmpty) {
-    for (final Choice c in Choice.values) {
-      if (choices[e.key] == c.name) return c;
+/// A payment Kerb can't place is only worth asking about from this size.
+const int askFromPence = 2000;
+
+/// Monzo's other categories, by the name they have in Kerb too. General and
+/// Cash say nothing about what a payment was for, so they aren't here.
+const Map<String, Choice> _nameDefaults = {
+  'finances': Choice.need,
+  'family': Choice.need,
+  'charity': Choice.want,
+};
+
+/// Monzo doesn't count these as spending, so neither does Kerb, unless it's
+/// rent or he says otherwise.
+bool isMoneyMoved(Entry e) =>
+    !categoryDefaults.containsKey(e.categoryId) &&
+    const {'transfers', 'savings'}.contains(e.category.trim().toLowerCase());
+
+const Set<String> _vagueSources = {'general', 'cash'};
+
+/// Whole words in a payee's name (as [Entry.key]) that settle it when the
+/// category doesn't, such as rent paid by bank transfer.
+final RegExp _needNames = RegExp(r'\b(rent|landlord|lettings?|mortgage|'
+    r'council|tax|hmrc|dvla|insurance|energy|electric|electricity|gas|water|'
+    r'broadband|vodafone|giffgaff|o2|ee|bt|pharmacy|chemist|boots|dentist|'
+    r'dental|doctors?|opticians?|nursery|school|tesco|sainsburys?|asda|aldi|'
+    r'lidl|morrisons|waitrose|co op|tfl|trainline|railway|parking|petrol|'
+    r'shell|esso|bp)\b');
+final RegExp _wantNames = RegExp(r'\b(amazon|netflix|spotify|disney|steam|'
+    r'playstation|xbox|nintendo|ticketmaster|cinema|bet365|paddy power|'
+    r'betfred|ladbrokes|william hill|pub|bar)\b');
+
+/// The answer he gave for this merchant, if any.
+Choice? savedChoice(Entry e, Map<String, dynamic> choices) {
+  if (e.key.isEmpty) return null;
+  final Object? saved = choices[e.key];
+  return Choice.values.where((c) => c.name == saved).firstOrNull;
+}
+
+/// Null means unsorted, or not spending at all ([isMoneyMoved]). [bill]: it
+/// looks like a regular commitment.
+Choice? kindOf(Entry e, Map<String, dynamic> choices, FoodRules rules,
+    {bool bill = false}) {
+  final Choice? known = savedChoice(e, choices) ??
+      (rules.matches(e) ? Choice.want : categoryDefaults[e.categoryId]);
+  if (known != null) return known;
+  if (bill || _needNames.hasMatch(e.key)) return Choice.need;
+  if (_wantNames.hasMatch(e.key)) return Choice.want;
+  final Choice? named = _nameDefaults[
+      e.categoryId == CashewDefaultCategory.shopping
+          ? e.source
+          : e.category.trim().toLowerCase()];
+  if (named != null) return named;
+  if (e.categoryId == CashewDefaultCategory.shopping &&
+      !_vagueSources.contains(e.source)) return Choice.want;
+  if (isMoneyMoved(e)) return null;
+  return e.pence.abs() < askFromPence ? Choice.want : null;
+}
+
+/// Sorts every payment in one ledger the same way, for whichever card asks.
+class Sorter {
+  Sorter(Iterable<Entry> ledger, this.choices, this.rules,
+      {List<Bill> bills = const []}) {
+    final ListedPayments listed = ListedPayments(bills);
+    final List<Entry> unclear = [];
+    for (final Entry e in ledger) {
+      if (e.pence < 0 && listed.contains(e.key, e.spent, e.when)) _bills.add(e);
+      if (kindOf(e, const {}, rules) == null) unclear.add(e);
     }
+    _monthly = {
+      for (final Merchant m in rank(unclear))
+        if (m.subscription.isNotEmpty) m.key
+    };
   }
-  if (rules.matches(e)) return Choice.want;
-  return categoryDefaults[e.categoryId];
+
+  final Map<String, dynamic> choices;
+  final FoodRules rules;
+  final Set<Entry> _bills = {};
+
+  /// Payees Kerb can't place who are paid about the same every month.
+  late final Set<String> _monthly;
+
+  Choice? kind(Entry e) => kindOf(e, choices, rules,
+      bill: _bills.contains(e) || _monthly.contains(e.key));
+
+  /// Unsorted if any of its payments are.
+  Choice? merchantKind(Merchant m) =>
+      m.visits.any((e) => kind(e) == null) ? null : kind(m.visits.first);
+
+  /// Kerb worked it out; he hasn't said.
+  bool guessed(Entry e) => savedChoice(e, choices) == null;
 }
 
 /// The same pay period safe to spend uses (it starts when pay lands early),
@@ -63,7 +147,8 @@ DateRange glanceFetchRange(PaydaySettings payday, DateTime now) {
 }
 
 /// [entries] is the ledger from readEntries (transfers already left out),
-/// covering both periods; anything outside them is ignored.
+/// covering both periods; anything outside them is ignored. Merchants he
+/// [skipped] are never asked about again.
 GlanceData computeGlance({
   required List<Entry> entries,
   required Map<String, dynamic> choices,
@@ -71,13 +156,15 @@ GlanceData computeGlance({
   required DateRange period,
   required DateRange previousPeriod,
   required DateTime now,
+  Sorter? sorter,
+  Set<String> skipped = const {},
 }) {
+  final Sorter sorted = sorter ?? Sorter(entries, choices, rules);
   final DateTime today = dateOnly(now.isUtc ? now.toLocal() : now);
   final int daysIn = daysBetween(period.start, today) + 1;
   _Split split(DateRange range) => _Split(
       entries.where((e) => range.contains(e.when) && !e.when.isAfter(now)),
-      choices,
-      rules);
+      sorted.kind);
 
   final _Split sofar = split(_firstDays(period, daysIn));
   final DateRange samePoint = _firstDays(previousPeriod, daysIn);
@@ -97,7 +184,10 @@ GlanceData computeGlance({
     // Without a real name there is nothing to save an answer against.
     askAbout: sofar
         .merchants(null)
-        .where((m) => m.key.isNotEmpty && m.key != 'unnamed')
+        .where((m) =>
+            m.key.isNotEmpty &&
+            !m.key.startsWith('unnamed') &&
+            !skipped.contains(m.key))
         .firstOrNull,
   );
 }
@@ -114,12 +204,12 @@ bool _isIncome(Entry e) =>
 
 /// Spending per merchant and kind, less refunds.
 class _Split {
-  _Split(Iterable<Entry> entries, Map<String, dynamic> choices,
-      FoodRules rules) {
+  _Split(Iterable<Entry> entries, Choice? Function(Entry) kindOf) {
     final Map<String, _Tally> tallies = {};
     for (final Entry e in entries) {
       if (e.pence == 0 || _isIncome(e)) continue;
-      final Choice? choice = kindOf(e, choices, rules);
+      final Choice? choice = kindOf(e);
+      if (choice == null && isMoneyMoved(e)) continue;
       final Choice? kind = choice == Choice.waste ? Choice.want : choice;
       final _Tally t = tallies[e.key.isEmpty ? '#${e.name}' : e.key] ??=
           _Tally();

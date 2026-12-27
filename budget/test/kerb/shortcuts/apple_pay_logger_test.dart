@@ -1,11 +1,13 @@
 import 'package:budget/kerb/categorise/categoriser.dart';
 import 'package:budget/kerb/dedupe/dedupe.dart';
 import 'package:budget/kerb/kerb_store.dart';
+import 'package:budget/kerb/monzo/monzo_state.dart';
 import 'package:budget/kerb/monzo/sync_review.dart';
 import 'package:budget/kerb/payday/kerb_data.dart';
 import 'package:budget/kerb/shortcuts/apple_pay_channel.dart';
 import 'package:budget/kerb/shortcuts/apple_pay_event.dart';
 import 'package:budget/kerb/shortcuts/apple_pay_logger.dart';
+import 'package:budget/kerb/shortcuts/tap_log.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -94,17 +96,75 @@ void main() {
 
   test('logs instantly with the default expense category and Monzo wallet',
       () async {
-    final r = await logger.log(ev('Costa', -3.40, now));
+    final r = await logger.log(ev('Fake Shop', -3.40, now));
     expect(r.status, ApplePayLogStatus.logged);
     expect(backend.inserted.values.single['categoryPk'], '3');
     expect(backend.inserted.values.single['walletPk'], 'monzo-wallet');
-    expect(shown.single, contains('Logged £3.40 at Costa'));
+    expect(shown.single, contains('Logged £3.40 at Fake Shop'));
   });
 
   test('uses a learned category for the merchant', () async {
     await MerchantCategoriser(store).learn('Costa', '1');
     final r = await logger.log(ev('COSTA', -3.40, now));
     expect(r.categoryPk, '1');
+  });
+
+  group('category of a merchant he has not filed himself', () {
+    Future<void> monzo(List<(String, String?, int)> payments) async {
+      final MonzoImportMap map = await MonzoImportMap.load(store);
+      for (final (i, (name, category, pence)) in payments.indexed) {
+        map.records['m$i'] = MonzoImportRecord(
+            pk: 'p$i', categoryPk: '3', pence: pence, merchant: name,
+            sourceCategory: category,
+            created: now.subtract(Duration(days: 30 - i)));
+      }
+      await map.save(store);
+    }
+
+    Future<String?> of(String merchant) async =>
+        (await logger.log(ev(merchant, -3.40, now))).categoryPk;
+
+    test("is Monzo's latest for that merchant", () async {
+      await monzo([
+        ('Fake Cafe', 'shopping', -500),
+        ('FAKE CAFE LTD', 'eating_out', -500),
+        ('Fake Cafe', 'transfers', -500),
+        ('Fake Cafe', 'income', 500),
+      ]);
+      expect(await of('Fake Cafe'), '1');
+      expect(await of('Fake Cafe Two'), '3');
+      expect(await of(''), '3');
+    });
+
+    test('is Eating out for a known takeaway', () async {
+      expect(await of("McDonald's"), '1');
+      backend.categories = const [CategoryInfo(pk: '3', name: 'Shopping')];
+      expect(await of('Greggs'), '3');
+    });
+
+    test('never overrides what he taught it', () async {
+      await monzo([('Fake Cafe', 'eating_out', -500)]);
+      await MerchantCategoriser(store).learn('Fake Cafe', '3');
+      expect(await of('Fake Cafe'), '3');
+    });
+  });
+
+  test('several queued taps get one message and one cap check', () async {
+    int checks = 0;
+    logger = ApplePayLogger(
+      backend: backend, txns: InMemoryKerbData(), store: store,
+      onLogged: () async => checks++,
+      feedback: (t, d) => shown.add(t), clock: () => now,
+    );
+    Map<String, String> tap(String m, String a) => {'merchant': m, 'amount': a};
+    await logger.logQueue([
+      tap('Costa', '£3.40'), tap('Pret', '£5.10'), tap('Bar', '€9'),
+    ]);
+    expect(shown, ['Logged 2 payments, £8.50', 'Apple Pay payment not logged']);
+    expect(checks, 1);
+    shown.clear();
+    await logger.logQueue([tap('Costa', '£3.40'), tap('Greggs', '£2.00')]);
+    expect(shown, ['Logged £2.00 at Greggs']);
   });
 
   test('a repeated delivery within 2 minutes is logged once', () async {
@@ -154,6 +214,7 @@ void main() {
     final r = await logger.runTest();
     expect(r.status, ApplePayLogStatus.logged);
     expect(backend.inserted, isEmpty);
+    expect(await TapLog.load(store), isEmpty);
   });
 
   test('a tap with no merchant matches the Monzo payment', () async {
@@ -269,6 +330,15 @@ void main() {
       await drain();
       expect(queue, isEmpty);
       expect(backend.inserted, hasLength(2));
+    });
+
+    test('a payment queued while Kerb is open is logged at once', () async {
+      int drains = 0;
+      onApplePayQueued(() async => drains++, channel: channel);
+      await messenger.handlePlatformMessage(channel.name,
+          channel.codec.encodeMethodCall(const MethodCall('queued')), (_) {});
+      expect(drains, 1);
+      channel.setMethodCallHandler(null);
     });
 
     test('missing native side means nothing queued', () async {

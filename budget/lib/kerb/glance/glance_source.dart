@@ -3,6 +3,7 @@
 // Fed by FoodMonitor with the ledger it has already read, like SavingsMonitor,
 // so edits, imports, syncs, settings changes and midnight all reach it.
 
+import 'package:budget/kerb/bills/bills_store.dart';
 import 'package:budget/kerb/food/food.dart' show FoodRules;
 import 'package:budget/kerb/glance/glance_math.dart';
 import 'package:budget/kerb/glance/glance_model.dart';
@@ -16,6 +17,9 @@ import 'package:budget/kerb/review/review.dart';
 import 'package:flutter/foundation.dart';
 
 final GlanceMonitor glance = GlanceMonitor();
+
+/// Merchants he'd rather not be asked about, by key.
+const String askSkippedKey = 'ask.skipped';
 
 /// Null until the first [update].
 class GlanceMonitor extends ValueNotifier<GlanceData?> {
@@ -39,6 +43,9 @@ class GlanceMonitor extends ValueNotifier<GlanceData?> {
 
   /// The ledger from the last [update], newest first. Read-only.
   List<Entry> get entries => List.unmodifiable(_entries ?? const []);
+
+  /// How [value] sorted [entries]. Null until the first [update].
+  Sorter? sorter;
 
   /// [entries] must reach back to the start of the last pay period.
   Future<void> update(List<Entry> entries, FoodRules rules, DateTime now) =>
@@ -65,6 +72,14 @@ class GlanceMonitor extends ValueNotifier<GlanceData?> {
         await _compute(_clock());
       });
 
+  /// Never asks about this merchant again. It can still be sorted by hand.
+  Future<void> skip(String merchantKey) => _queue(() async {
+        if (merchantKey.isEmpty) return;
+        await store.setJson(askSkippedKey,
+            {...?await store.getJson(askSkippedKey), merchantKey: true});
+        await _compute(_clock());
+      });
+
   Future<void> _compute(DateTime now) async {
     final List<Entry>? entries = _entries;
     if (entries == null) return;
@@ -76,10 +91,17 @@ class GlanceMonitor extends ValueNotifier<GlanceData?> {
             ? await _txns.getRange(glanceFetchRange(payday, now))
             : const [],
         now);
+    final Map<String, dynamic> choices = await store.getJson(choicesKey) ?? {};
+    final Sorter sorted = Sorter(entries, choices, _rules,
+        bills: await BillsStore(store).load());
+    final Map<String, dynamic>? skipped = await store.getJson(askSkippedKey);
+    sorter = sorted;
     value = computeGlance(
       entries: entries,
-      choices: await store.getJson(choicesKey) ?? {},
+      choices: choices,
       rules: _rules,
+      sorter: sorted,
+      skipped: {...?skipped?.keys},
       period: periods.period,
       previousPeriod: periods.previous,
       now: now,

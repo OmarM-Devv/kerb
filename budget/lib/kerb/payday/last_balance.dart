@@ -3,6 +3,7 @@
 // Local only (KerbStore); never logged.
 
 import 'package:budget/kerb/kerb_store.dart';
+import 'package:budget/kerb/payday/dates.dart';
 import 'package:budget/kerb/payday/kerb_data.dart';
 import 'package:budget/kerb/savings/reserve.dart';
 
@@ -11,7 +12,8 @@ class LastBalance {
       {required this.pence,
       required this.at,
       this.savedAlready = 0,
-      this.carried = 0});
+      this.carried = 0,
+      this.billsToday = 0});
 
   /// Current account balance, without pots, in pence.
   final int pence;
@@ -28,10 +30,19 @@ class LastBalance {
   /// the balance still has to cover them.
   final int carried;
 
+  /// Bills that were held back until they left the account today, in pence, so
+  /// they aren't counted against today's allowance.
+  final int billsToday;
+
   static const String storeKey = "monzo.lastBalance";
 
-  /// Older than this and it's ignored rather than trusted.
+  /// Older than this and it's ignored once new pay may have come in since.
   static const Duration maxAge = Duration(hours: 36);
+
+  /// Pay has landed by this many days into a pay period. An older balance read
+  /// after that still limits the rest of the period: without it, safe to spend
+  /// would jump up just because Kerb couldn't reach Monzo.
+  static const int payLandsDays = 2;
 
   static Future<void> save(KerbStore store, int pence, DateTime at) =>
       store.setJson(storeKey, {"p": pence, "t": at.toUtc().toIso8601String()});
@@ -42,13 +53,18 @@ class LastBalance {
         j?["t"] is String ? DateTime.tryParse(j!["t"] as String) : null;
     final dynamic p = j?["p"];
     if (at == null || p is! int) return null;
-    if (now.toUtc().difference(at.toUtc()) > maxAge) return null;
     final notes = await readBalanceNotes(store, now, at);
+    final DateTime? start = notes.start;
+    if (now.toUtc().difference(at.toUtc()) > maxAge &&
+        (start == null || at.isBefore(addDays(start, payLandsDays)))) {
+      return null;
+    }
     return LastBalance(
         pence: p,
         at: at.toUtc(),
         savedAlready: notes.saved,
-        carried: notes.carried);
+        carried: notes.carried,
+        billsToday: notes.billsToday);
   }
 
   /// The balance now: the synced figure less anything logged after it (an
@@ -56,7 +72,7 @@ class LastBalance {
   int availablePence(Iterable<KerbTxn> txns) {
     int now = pence;
     for (final KerbTxn t in txns) {
-      if (t.isTransfer) continue;
+      if (t.isTransfer || t.isCash) continue;
       if (t.date.toUtc().isAfter(at)) now += t.pence;
     }
     return now;

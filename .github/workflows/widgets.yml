@@ -1,0 +1,59 @@
+name: Widgets
+
+# A quick check of the iPhone widgets on their own: no Flutter, no Xcode
+# project. The pictures are in the run's "widgets" artifact.
+on:
+  push:
+    paths:
+      - budget/ios/KerbWidgets/**
+      - .github/workflows/widgets.yml
+  workflow_dispatch:
+
+concurrency:
+  group: widgets-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  widgets:
+    name: Compile, test and draw
+    runs-on: macos-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: budget/ios/KerbWidgets
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Test the logic
+        run: |
+          xcrun swiftc --version
+          xcrun swiftc -swift-version 5 -parse-as-library Logic/*.swift Shared/KerbShared.swift Tests/LogicTests.swift -o "$RUNNER_TEMP/logic"
+          "$RUNNER_TEMP/logic"
+
+      # The same flags as the real target: iOS 17, extension-safe calls only.
+      - name: Compile the extension
+        run: |
+          xcrun --sdk iphonesimulator swiftc -typecheck -swift-version 5 -parse-as-library -application-extension \
+            -module-name KerbWidgets -target "$(uname -m)-apple-ios17.0-simulator" \
+            Logic/*.swift Shared/*.swift Views/*.swift KerbWidgetsBundle.swift
+
+      # Kerb itself still runs on iOS 13 and has these files too.
+      - name: Compile the shared files for the app
+        run: |
+          xcrun --sdk iphoneos swiftc -typecheck -swift-version 5 -parse-as-library \
+            -module-name Runner -target arm64-apple-ios13.0 Logic/*.swift Shared/*.swift
+
+      - name: Draw every widget
+        timeout-minutes: 12
+        run: Tests/render.sh "$RUNNER_TEMP/widgets"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: widgets
+          path: ${{ runner.temp }}/widgets
+          if-no-files-found: warn
+          retention-days: 14

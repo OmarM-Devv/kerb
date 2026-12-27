@@ -1,4 +1,5 @@
 import 'package:budget/database/tables.dart';
+import 'package:budget/struct/databaseGlobal.dart';
 import 'package:budget/struct/settings.dart';
 import 'package:budget/widgets/exportCSV.dart';
 import 'package:budget/widgets/openPopup.dart';
@@ -7,6 +8,9 @@ import 'package:budget/widgets/util/saveFile.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'dart:async';
+
+// Kerb: when he last saved a backup from this phone, for the Backup row.
+const String lastBackupSavedKey = "lastBackupSaved";
 
 Future saveDBFileToDevice({
   required BuildContext boxContext,
@@ -26,7 +30,7 @@ Future saveDBFileToDevice({
     dataStore.insertAll(dataStore.length, data);
   }
 
-  return await saveFile(
+  final bool saved = await saveFile(
     boxContext: boxContext,
     dataStore: dataStore,
     dataString: null,
@@ -34,12 +38,17 @@ Future saveDBFileToDevice({
     successMessage: "backup-saved-success".tr(),
     errorMessage: "error-saving".tr(),
   );
+  if (saved) {
+    await sharedPreferences.setString(
+        lastBackupSavedKey, DateTime.now().toIso8601String());
+  }
+  return saved;
 }
 
 Future exportDB({required BuildContext boxContext}) async {
   await openLoadingPopupTryCatch(() async {
     String fileName =
-        "cashew-" + cleanFileNameString(DateTime.now().toString()) + ".sql";
+        "kerb-" + cleanFileNameString(DateTime.now().toString()) + ".sql";
     await saveDBFileToDevice(boxContext: boxContext, fileName: fileName);
   });
 }
@@ -54,7 +63,9 @@ class ExportDB extends StatelessWidget {
         onTap: () async {
           await exportDB(boxContext: boxContext);
         },
-        title: "export-data-file".tr(),
+        // Kerb: plain words.
+        title: "Save a backup",
+        description: "One file with everything in Kerb. Keep it in Files",
         icon: appStateSettings["outlinedIcons"]
             ? Icons.upload_outlined
             : Icons.upload_rounded,

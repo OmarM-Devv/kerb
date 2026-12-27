@@ -1,3 +1,6 @@
-The Kerb logo is now used everywhere, including the loading screen and FlareStore.
-Every screen uses the logo's colours, toned down, in light and dark.
-Date headings and small captions are easier to read.
+iPhone widgets: safe to spend, quick add for cash, eating out by week and month, and what that money could have been. Hold down on your Home Screen or Lock Screen to add them.
+Categories now have Monzo's names, and their totals match Monzo's. A Shopping limit no longer includes General, Family or Cash.
+"Safe to spend today" is now what's left today. Going over shows what tomorrow's figure will be.
+Kerb sorts needs and wants for you, and only asks about bigger payments it can't place.
+Far fewer settings, each saying what it does. Adding a purchase takes fewer taps.
+Many fixes, including rent day, refunds, reconnecting Monzo and restoring backups.

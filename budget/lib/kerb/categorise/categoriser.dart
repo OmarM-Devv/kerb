@@ -3,16 +3,17 @@
 // Order of precedence when picking a category for a merchant:
 //   1. what Omar taught it (a correction he made to a previous transaction
 //      from the same merchant), stored per normalised merchant name;
-//   2. Monzo's own category for the transaction, mapped to Cashew's
-//      default categories;
+//   2. Monzo's own category for the transaction (monzo_categories.dart);
 //   3. nothing (caller falls back to its default / asks).
 //
 // Pure Dart apart from KerbStore, so it is unit-tested with InMemoryKerbStore.
 
+import 'package:budget/kerb/categorise/monzo_categories.dart';
 import 'package:budget/kerb/dedupe/dedupe.dart';
 import 'package:budget/kerb/kerb_store.dart';
 
-/// Cashew's default category primary keys (lib/struct/defaultCategories.dart).
+/// Cashew's default category primary keys, by the names Cashew gave them. See
+/// [MonzoCategoryPk] for all of them by the names he sees.
 class CashewDefaultCategory {
   static const String dining = "1";
   static const String groceries = "2";
@@ -27,28 +28,11 @@ class CashewDefaultCategory {
   static const String income = "11";
 }
 
-/// Monzo category (transaction.category) -> Cashew default category pk.
-/// Categories with no sensible match (e.g. "transfers", "savings") map to
-/// null so the caller can decide (Monzo sync skips pot transfers anyway).
-const Map<String, String?> monzoCategoryToCashew = {
-  "eating_out": CashewDefaultCategory.dining,
-  "groceries": CashewDefaultCategory.groceries,
-  "shopping": CashewDefaultCategory.shopping,
-  "transport": CashewDefaultCategory.transit,
-  "entertainment": CashewDefaultCategory.entertainment,
-  "bills": CashewDefaultCategory.billsFees,
-  "finances": CashewDefaultCategory.billsFees,
-  "cash": CashewDefaultCategory.shopping,
-  "general": CashewDefaultCategory.shopping,
-  "gifts": CashewDefaultCategory.gifts,
-  "charity": CashewDefaultCategory.gifts,
-  "personal_care": CashewDefaultCategory.beauty,
-  "expenses": CashewDefaultCategory.work,
-  "holidays": CashewDefaultCategory.travel,
-  "family": CashewDefaultCategory.shopping,
-  "income": CashewDefaultCategory.income,
-  "savings": null,
-  "transfers": null,
+/// Monzo category (transaction.category) -> Kerb's categoryPk. Null for
+/// transfers and savings, so the caller can decide.
+final Map<String, String?> monzoCategoryToCashew = {
+  for (final MonzoCategory c in monzoCategories)
+    c.code: c.code == "transfers" || c.code == "savings" ? null : c.pk
 };
 
 class MerchantCategoriser {

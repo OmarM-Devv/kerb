@@ -103,11 +103,53 @@ jobs:
           echo "AppIntents load command (LC_LOAD_WEAK_DYLIB means iOS < 16 still launches):"
           otool -l "$APP/Runner" | grep -B3 "AppIntents.framework" || echo "AppIntents not linked"
 
+      - name: Check the widgets
+        run: |
+          APP=build/ios/iphoneos/Runner.app
+          WIDGETS="$APP/PlugIns/KerbWidgets.appex"
+          fail() { echo "::error::$1"; exit 1; }
+          value() { /usr/libexec/PlistBuddy -c "Print :$2" "$1/Info.plist"; }
+          [ -f "$WIDGETS/KerbWidgets" ] || fail "KerbWidgets.appex is missing from Runner.app"
+          [ "$(value "$WIDGETS" NSExtension:NSExtensionPointIdentifier)" = com.apple.widgetkit-extension ] \
+            || fail "KerbWidgets.appex isn't a widget extension"
+          [ "$(value "$WIDGETS" CFBundleIdentifier)" = "$(value "$APP" CFBundleIdentifier).widgets" ] \
+            || fail "The widgets' bundle id has to start with the app's"
+          for KEY in CFBundleShortVersionString CFBundleVersion; do
+            echo "$KEY: app $(value "$APP" $KEY), widgets $(value "$WIDGETS" $KEY)"
+            [ "$(value "$WIDGETS" $KEY)" = "$(value "$APP" $KEY)" ] || fail "The widgets' $KEY differs from the app's"
+          done
+          # Without it the widgets show, but their buttons do nothing.
+          [ -d "$WIDGETS/Metadata.appintents" ] || fail "Metadata.appintents missing from KerbWidgets.appex"
+          otool -l "$APP/Runner" | grep -B3 "WidgetKit.framework" | grep -q LC_LOAD_WEAK_DYLIB \
+            || fail "WidgetKit has to be weakly linked, or Kerb won't open on iOS 13"
+
       - name: Package Kerb-unsigned.ipa
         run: |
           rm -rf Payload Kerb-unsigned.ipa
           mkdir Payload
           cp -R build/ios/iphoneos/Runner.app Payload/Runner.app
+
+          # Still for you to sign, but signed here in name only, so that the
+          # tool that does it can see which app group Kerb asks for. Without
+          # it the widgets can't read anything. Inside out: a bundle has to be
+          # signed after everything in it.
+          APP=Payload/Runner.app
+          for CODE in "$APP"/Frameworks/*; do
+            case "$CODE" in *.framework|*.dylib) ;; *) continue ;; esac
+            codesign --verify --strict "$CODE" 2>/dev/null || codesign --force --sign - --timestamp=none "$CODE"
+          done
+          codesign --force --sign - --timestamp=none \
+            --entitlements ios/KerbWidgets/KerbWidgets.entitlements "$APP/PlugIns/KerbWidgets.appex"
+          codesign --force --sign - --timestamp=none \
+            --entitlements ios/Runner/Runner.entitlements "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          for CODE in "$APP" "$APP/PlugIns/KerbWidgets.appex"; do
+            if ! codesign -d --entitlements - --xml "$CODE" 2>/dev/null | grep -q "group.dev.omarm.kerb"; then
+              echo "::error::$CODE doesn't ask for the app group; the widgets would stay empty"
+              exit 1
+            fi
+          done
+
           zip -qry Kerb-unsigned.ipa Payload
           ls -la Kerb-unsigned.ipa
 

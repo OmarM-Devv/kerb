@@ -11,6 +11,7 @@ import 'package:budget/widgets/openBottomSheet.dart';
 import 'package:budget/widgets/openPopup.dart';
 import 'package:budget/widgets/tappable.dart';
 import 'package:budget/widgets/textWidgets.dart';
+import 'package:drift/drift.dart' hide Column, Table;
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart'
     hide SliverReorderableList, ReorderableDelayedDragStartListener;
@@ -18,6 +19,25 @@ import 'package:flutter/services.dart';
 import 'package:reorderable_grid_view/reorderable_grid_view.dart';
 
 import 'package:budget/pages/addButton.dart';
+
+/// Kerb: the categories with a payment in the last 90 days.
+Future<Set<String>> recentlyUsedCategories() async {
+  final column = database.transactions.categoryFk;
+  final query = database.selectOnly(database.transactions, distinct: true)
+    ..addColumns([column])
+    ..where(database.transactions.dateCreated.isBiggerThanValue(
+        DateTime.now().subtract(const Duration(days: 90))));
+  return {for (final row in await query.get()) row.read(column)!};
+}
+
+/// Used ones first. His own order is kept within each half, so a category
+/// doesn't move about from day to day.
+List<TransactionCategory> putUsedFirst(
+        List<TransactionCategory> all, Set<String> used) =>
+    [
+      ...all.where((c) => used.contains(c.categoryPk)),
+      ...all.where((c) => !used.contains(c.categoryPk)),
+    ];
 
 class SelectCategory extends StatefulWidget {
   SelectCategory({
@@ -81,6 +101,10 @@ class _SelectCategoryState extends State<SelectCategory> {
   List<String> selectedCategories = [];
   bool updatedInitial = false;
   late ScrollController _scrollController;
+  // Kerb: null until read. Only where he picks, not where he sorts the list.
+  Set<String>? usedCategories;
+  bool get usedFirst =>
+      widget.allowRearrange == false && widget.mainCategoryPks == null;
 
   @override
   void initState() {
@@ -99,6 +123,11 @@ class _SelectCategoryState extends State<SelectCategory> {
       }
     });
     setInitialCategories();
+    if (usedFirst) {
+      recentlyUsedCategories().then((used) {
+        if (mounted) setState(() => usedCategories = used);
+      });
+    }
     _scrollController = ScrollController();
   }
 
@@ -145,10 +174,13 @@ class _SelectCategoryState extends State<SelectCategory> {
         selectedIncome: widget.selectedIncome,
       ),
       builder: (context, snapshot) {
-        if (snapshot.hasData) {
+        if (snapshot.hasData && (!usedFirst || usedCategories != null)) {
+          final List<TransactionCategory> categories = usedFirst
+              ? putUsedFirst(snapshot.data!, usedCategories!)
+              : snapshot.data!;
           if (widget.horizontalList) {
             List<Widget> children = [];
-            for (TransactionCategory category in snapshot.data!) {
+            for (TransactionCategory category in categories) {
               if (widget.categoryFks != null &&
                   !widget.categoryFks!.contains(category.categoryPk)) {
                 continue;
@@ -287,7 +319,7 @@ class _SelectCategoryState extends State<SelectCategory> {
           // print(snapshot.data);
           // print(size);
           List<Widget> categoryIcons = [];
-          for (TransactionCategory category in snapshot.data!) {
+          for (TransactionCategory category in categories) {
             if (widget.categoryFks != null &&
                 !widget.categoryFks!.contains(category.categoryPk)) {
               continue;

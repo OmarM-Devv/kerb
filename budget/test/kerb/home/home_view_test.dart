@@ -5,6 +5,7 @@ import 'package:budget/kerb/home/home_summary_math.dart';
 import 'package:budget/kerb/home/home_view.dart';
 import 'package:budget/kerb/home/kerb_amount.dart';
 import 'package:budget/kerb/home/recent_view.dart';
+import 'package:budget/kerb/home/setup_view.dart';
 import 'package:budget/kerb/home/wants_card_view.dart';
 import 'package:budget/kerb/monzo/monzo_service.dart';
 import 'package:budget/kerb/review/review.dart';
@@ -16,6 +17,14 @@ import 'home_harness.dart';
 
 final Finder figure = find.byKey(const ValueKey('kerbWantsFigure'));
 int figurePence(WidgetTester t) => t.widget<KerbAmount>(figure).pence;
+
+/// Amounts anywhere but in the settings list, which shows his own limits.
+final Finder money = find.byElementPredicate((e) {
+  final Widget w = e.widget;
+  return w is Text &&
+      (w.data ?? w.textSpan!.toPlainText()).contains('£') &&
+      e.findAncestorWidgetOfExactType<SettingsList>() == null;
+});
 double top(WidgetTester t, Finder f) => t.getTopLeft(f).dy;
 
 /// The amounts listed in the wants card, below the figure.
@@ -87,13 +96,44 @@ void main() {
       expect(opened, ['review']);
     });
 
+    testWidgets('"4 more wants" lists them on the spot', (tester) async {
+      final List<String> opened = [];
+      await pumpHome(tester, FakeHome(entries: usual(), opened: opened.add));
+      await tester.tap(find.text('4 more wants'));
+      await tester.pump();
+      expect(opened, isEmpty);
+      expect(find.text('Little Fern'), findsOneWidget);
+      expect(rowsTotal(tester), figurePence(tester));
+      await tester.tap(find.text('See all in Review'));
+      expect(opened, ['review']);
+    });
+
+    testWidgets('one tap opens a merchant or a payment', (tester) async {
+      final SemanticsHandle handle = tester.ensureSemantics();
+      final List<String> opened = [];
+      await pumpHome(tester, FakeHome(entries: usual(), opened: opened.add));
+      await tester.tap(find.text('Threadbare'));
+      final Finder recent = find.text('Harbour Stores');
+      await tester.ensureVisible(recent);
+      await tester.tap(recent);
+      expect(opened, ['shop Threadbare', 'pay Harbour Stores']);
+      expect(
+          tester.getSemantics(
+              find.bySemanticsLabel('Threadbare, 1 payment, £48.00')),
+          matchesSemantics(
+              label: 'Threadbare, 1 payment, £48.00',
+              isButton: true,
+              hasTapAction: true));
+      handle.dispose();
+    });
+
     testWidgets('waste counts as a want, with no label', (tester) async {
       await pumpHome(tester, FakeHome(entries: usual()));
       final FakeHomeState home = tester.state(find.byType(FakeHome));
       // ignore: invalid_use_of_protected_member
       home.setState(() => home.choices['harbour'] = 'waste');
       await tester.pump();
-      expect(figurePence(tester), 18640 + 3190);
+      expect(figurePence(tester), 18640 + 5190);
       expect(find.textContaining(RegExp('waste', caseSensitive: false)),
           findsNothing);
     });
@@ -127,7 +167,7 @@ void main() {
       await pumpHome(tester, FakeHome(entries: usual()));
       expect(find.bySemanticsLabel('Corner Kitchen, 7 payments, £62.30'),
           findsOneWidget);
-      expect(find.bySemanticsLabel('Wants £186, needs £413, not sorted £39'),
+      expect(find.bySemanticsLabel('Wants £186, needs £413, not sorted £73'),
           findsOneWidget);
       handle.dispose();
     });
@@ -153,9 +193,9 @@ void main() {
               loaded: false,
               monzo: status(MonzoPhase.notSetUp)));
       expect(find.byType(WaitingCard), findsOneWidget);
-      expect(find.textContaining('£'), findsNothing);
+      expect(money, findsNothing);
       expect(find.text('Safe to spend today'), findsNothing);
-      expect(find.text('settings rows'), findsOneWidget);
+      expect(find.byType(SettingsList), findsOneWidget);
     });
 
     for (final (MonzoPhase phase, String button) in [
@@ -182,10 +222,68 @@ void main() {
         ]) {
           expect(find.text(hidden), findsNothing);
         }
-        expect(find.textContaining('£'), findsNothing);
+        expect(money, findsNothing);
         expect(find.textContaining('Updated'), findsNothing);
       });
     }
+
+    testWidgets('the bank can be skipped before there are any payments',
+        (tester) async {
+      final List<String> opened = [];
+      await pumpHome(
+          tester,
+          FakeHome(
+              entries: const [],
+              monzo: status(MonzoPhase.notSetUp),
+              opened: opened.add));
+      await tester.tap(find.text('I’ll add payments myself'));
+      expect(opened, ['skip bank']);
+      HomeStage stage(bool skipped) => homeStage(
+          data: glanceOf([]),
+          status: status(MonzoPhase.notSetUp),
+          hasEntries: false,
+          skippedBank: skipped);
+      expect(stage(false), HomeStage.connect);
+      expect(stage(true), HomeStage.ready);
+    });
+
+    testWidgets('one next step, and no question while it is there',
+        (tester) async {
+      final List<String> opened = [];
+      await pumpHome(
+          tester,
+          FakeHome(
+              entries: usual(),
+              step: SetupStep.bills,
+              opened: opened.add));
+      expect(find.byType(NextStepCard), findsOneWidget);
+      expect(find.byType(AskCard), findsNothing);
+      await tester.tap(find.text('Add bills'));
+      await tester.tap(find.text('Skip'));
+      expect(opened, ['step', 'skip']);
+    });
+
+    testWidgets('reconnecting but never finishing still says so',
+        (tester) async {
+      // Regression: tapping Reconnect and not approving in Monzo hid the
+      // warning for good, so old figures looked current.
+      for (final MonzoPhase phase in [
+        MonzoPhase.waitingForLogin,
+        MonzoPhase.waitingForApproval
+      ]) {
+        final List<String> opened = [];
+        await pumpHome(
+            tester,
+            FakeHome(
+                key: UniqueKey(),
+                entries: usual(),
+                opened: opened.add,
+                monzo: status(phase, last: DateTime(2025, 12, 13, 18, 40))));
+        expect(find.text('Newer payments are missing.'), findsOneWidget);
+        await tester.tap(find.text('Finish'));
+        expect(opened, ['connect']);
+      }
+    });
 
     testWidgets('typing payments in and never connecting is normal',
         (tester) async {
@@ -204,7 +302,7 @@ void main() {
       expect(find.text('This can take a few minutes the first time.'),
           findsOneWidget);
       expect(find.text('Updating'), findsOneWidget);
-      expect(find.textContaining('£'), findsNothing);
+      expect(money, findsNothing);
     });
 
     testWidgets('stale: strip, three wants, and the right button',
@@ -260,8 +358,8 @@ void main() {
     testWidgets('everything unsorted never shows £0.00', (tester) async {
       final List<Entry> entries = [
         unsorted(14, 'Harbour Stores', 3190),
-        unsorted(10, 'Odds and Ends', 43120),
-        unsorted(2, 'Harbour Stores', 100),
+        unsorted(10, 'Odds and Ends', 41220),
+        unsorted(2, 'Harbour Stores', 2000),
       ];
       await pumpHome(tester, FakeHome(entries: entries));
       expect(find.text('Not sorted yet'), findsOneWidget);
@@ -283,7 +381,7 @@ void main() {
       expect(find.text('Not sorted yet'), findsOneWidget);
       expect(find.textContaining('below'), findsNothing);
       expect(find.byType(AskCard), findsNothing);
-      expect(find.text('See all in Review'), findsOneWidget);
+      expect(find.text('Sort them yourself'), findsOneWidget);
     });
 
     testWidgets('only needs', (tester) async {
@@ -398,13 +496,13 @@ void main() {
       final FakeHomeState home = tester.state(find.byType(FakeHome));
       expect(find.text('Is Harbour Stores a need or a want?'), findsOneWidget);
       expect(
-          find.text('£31.90 over 2 payments, not sorted yet'), findsOneWidget);
+          find.text('£51.90 over 2 payments, not sorted yet'), findsOneWidget);
       await tester.ensureVisible(find.text('Want'));
       await tester.tap(find.text('Want'));
       await tester.pump();
       expect(home.choices, {'harbour': 'want'});
       expect(find.text('Harbour Stores saved as a want'), findsOneWidget);
-      expect(figurePence(tester), 18640 + 3190);
+      expect(figurePence(tester), 18640 + 5190);
       // The figures now suggest another merchant; it is never asked about.
       expect(find.textContaining('Is Odds and Ends'), findsNothing);
       await tester.pump(const Duration(milliseconds: 4900));
@@ -413,6 +511,38 @@ void main() {
       expect(find.byType(AskCard), findsNothing);
       await tester.pump(const Duration(minutes: 5));
       expect(find.byType(AskCard), findsNothing);
+    });
+
+    testWidgets('skip never asks about that merchant again', (tester) async {
+      await pumpHome(tester, FakeHome(entries: usual()));
+      final FakeHomeState home = tester.state(find.byType(FakeHome));
+      await tester.ensureVisible(find.text('Skip'));
+      await tester.tap(find.text('Skip'));
+      await tester.pump();
+      expect(find.byType(AskCard), findsNothing);
+      expect(home.choices, isEmpty);
+      // Next time the app is opened, the next one.
+      home.ask.reopened();
+      await tester.pump();
+      expect(find.text('Is Odds and Ends a need or a want?'), findsOneWidget);
+    });
+
+    testWidgets('coming back to the app allows one more question',
+        (tester) async {
+      await pumpHome(tester, FakeHome(entries: usual()));
+      final FakeHomeState home = tester.state(find.byType(FakeHome));
+      await tester.ensureVisible(find.text('Want'));
+      await tester.tap(find.text('Want'));
+      await tester.pump();
+      // Not while the last answer can still be undone.
+      home.ask.reopened();
+      await tester.pump();
+      expect(find.text('Harbour Stores saved as a want'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 6));
+      expect(find.byType(AskCard), findsNothing);
+      home.ask.reopened();
+      await tester.pump();
+      expect(find.text('Is Odds and Ends a need or a want?'), findsOneWidget);
     });
 
     testWidgets('undo takes the answer back', (tester) async {
@@ -442,7 +572,7 @@ void main() {
           tester,
           FakeHome(entries: [
             unsorted(14, 'Harbour Stores', 3190),
-            unsorted(10, 'Odds and Ends', 200),
+            unsorted(10, 'Odds and Ends', 2200),
           ]));
       await tester.tap(find.text('Want'));
       await tester.pump();
@@ -475,8 +605,8 @@ void main() {
       expect(find.text('Yesterday'), findsOneWidget);
       expect(find.text('Sun 14 Dec'), findsOneWidget);
       expect(find.text('£43.15'), findsOneWidget);
-      expect(find.text('Groceries · Need'), findsOneWidget);
-      expect(find.text('Shopping · Not sorted'), findsOneWidget);
+      expect(find.text('Groceries · Likely need'), findsOneWidget);
+      expect(find.text('General · Not sorted'), findsOneWidget);
       expect(find.text('Money in'), findsOneWidget);
       expect(find.text('+£12.00'), findsOneWidget);
       await tester.ensureVisible(find.text('See all'));
@@ -584,10 +714,33 @@ void main() {
     });
 
     testWidgets('a narrow phone', (tester) async {
-      await pumpHome(tester, FakeHome(entries: huge()), scale: 1.3);
-      tester.view.physicalSize = const Size(640, 1136);
-      await tester.pump();
-      expect(tester.takeException(), isNull);
+      for (final double scale in [1, 1.3, 1.34, 1.35, 2, 3.1]) {
+        for (final SetupStep? step in [null, ...SetupStep.values]) {
+          await pumpHome(
+              tester,
+              FakeHome(
+                  key: UniqueKey(),
+                  entries: huge(),
+                  step: step,
+                  toCheck: ValueNotifier(12345),
+                  monzo: status(MonzoPhase.needsReconnect,
+                      last: DateTime(2025, 12, 13, 18, 40)),
+                  summary: budget(income: 1, spent: 123456.78)),
+              scale: scale,
+              size: const Size(320, 568));
+          expect(tester.takeException(), isNull,
+              reason: 'scale $scale, step $step');
+        }
+        await pumpHome(
+            tester,
+            FakeHome(
+                key: UniqueKey(),
+                entries: const [],
+                monzo: status(MonzoPhase.notSetUp)),
+            scale: scale,
+            size: const Size(320, 568));
+        expect(tester.takeException(), isNull);
+      }
     });
   });
 

@@ -19,7 +19,8 @@ enum HomeStage { loading, connect, importing, ready }
 HomeStage homeStage(
     {required GlanceData? data,
     required MonzoStatus status,
-    required bool hasEntries}) {
+    required bool hasEntries,
+    bool skippedBank = false}) {
   if (data == null) return HomeStage.loading;
   switch (status.phase) {
     case MonzoPhase.notSetUp:
@@ -27,7 +28,7 @@ HomeStage homeStage(
     case MonzoPhase.waitingForLogin:
     case MonzoPhase.waitingForApproval:
       // He may type payments in, or import statements, and never connect.
-      return hasEntries ? HomeStage.ready : HomeStage.connect;
+      return hasEntries || skippedBank ? HomeStage.ready : HomeStage.connect;
     case MonzoPhase.syncing:
       return status.lastSyncAt == null ? HomeStage.importing : HomeStage.ready;
     case MonzoPhase.connected:
@@ -39,11 +40,21 @@ HomeStage homeStage(
 /// Payments are missing: the bank must be connected again, or the last sync
 /// is over a day old (or never finished).
 bool homeIsStale(MonzoStatus s, DateTime now) {
-  if (s.phase == MonzoPhase.needsReconnect) return true;
-  if (s.phase != MonzoPhase.connected) return false;
   final DateTime? last = s.lastSyncAt;
-  return last == null || now.difference(last) > const Duration(hours: 24);
+  final bool old =
+      last == null || now.difference(last) > const Duration(hours: 24);
+  return switch (s.phase) {
+    MonzoPhase.needsReconnect => true,
+    MonzoPhase.connected => old,
+    // He started to reconnect and didn't finish.
+    _ when _connecting(s) => last != null && old,
+    _ => false,
+  };
 }
+
+bool _connecting(MonzoStatus s) =>
+    s.phase == MonzoPhase.waitingForLogin ||
+    s.phase == MonzoPhase.waitingForApproval;
 
 /// The small note in the app bar: "Updated 09:14". Null for nothing.
 String? homeUpdatedText(MonzoStatus s, DateTime now) {
@@ -64,6 +75,9 @@ class KerbHomeView extends StatelessWidget {
     required this.now,
     required this.ask,
     this.kindOf,
+    this.guessed,
+    this.nextStep,
+    this.skippedBank = false,
     this.billsShort = false,
     required this.safeToSpend,
     this.toCheck,
@@ -71,7 +85,11 @@ class KerbHomeView extends StatelessWidget {
     required this.fund,
     required this.bills,
     required this.settings,
+    this.onEntry,
+    this.onMerchant,
     this.onReview,
+    this.onSort,
+    this.onSkipBank,
     this.onConnect,
     this.onUpdate,
     this.onCheck,
@@ -87,6 +105,14 @@ class KerbHomeView extends StatelessWidget {
 
   /// Null until the saved answers are loaded; Recent waits for them.
   final Choice? Function(Entry)? kindOf;
+  final bool Function(Entry)? guessed;
+
+  /// The one thing left to set up that's worth most, if any. The need-or-want
+  /// question waits until it's done or skipped.
+  final Widget? nextStep;
+
+  /// He chose to add payments himself.
+  final bool skippedBank;
 
   /// The money runs out before the bills do, so they move up.
   final bool billsShort;
@@ -100,7 +126,10 @@ class KerbHomeView extends StatelessWidget {
   /// Rows for the Plans card.
   final List<Widget> plans;
   final List<Widget> settings;
-  final VoidCallback? onReview, onConnect, onUpdate, onCheck, onSeeAll;
+  final ValueChanged<Entry>? onEntry;
+  final ValueChanged<Merchant>? onMerchant;
+  final VoidCallback? onReview, onSort, onSkipBank;
+  final VoidCallback? onConnect, onUpdate, onCheck, onSeeAll;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -109,7 +138,7 @@ class KerbHomeView extends StatelessWidget {
         final List<Widget> cards = [
           ..._cards(context),
           KerbCard(
-            padding: const EdgeInsets.symmetric(vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
             child: Column(children: settings),
           ),
         ];
@@ -122,8 +151,11 @@ class KerbHomeView extends StatelessWidget {
       });
 
   List<Widget> _cards(BuildContext context) {
-    switch (
-        homeStage(data: data, status: status, hasEntries: entries.isNotEmpty)) {
+    switch (homeStage(
+        data: data,
+        status: status,
+        hasEntries: entries.isNotEmpty,
+        skippedBank: skippedBank)) {
       case HomeStage.loading:
         return const [WaitingCard()];
       case HomeStage.importing:
@@ -131,11 +163,11 @@ class KerbHomeView extends StatelessWidget {
       case HomeStage.connect:
         return [
           ConnectCard(
-            finishing: status.phase == MonzoPhase.waitingForLogin ||
-                status.phase == MonzoPhase.waitingForApproval,
+            finishing: _connecting(status),
             onConnect: onConnect,
             onImport: onReview,
-          )
+            onSkip: onSkipBank,
+          ),
         ];
       case HomeStage.ready:
         break;
@@ -147,8 +179,12 @@ class KerbHomeView extends StatelessWidget {
     final Widget billsCard =
         KeyedSubtree(key: const ValueKey('bills'), child: bills);
     final bool stale = homeIsStale(status, now);
-    final bool reconnect = status.phase == MonzoPhase.needsReconnect;
-    final Merchant? asked = ask.showing(d.askAbout);
+    final bool finish = _connecting(status);
+    final bool reconnect = finish || status.phase == MonzoPhase.needsReconnect;
+    // An answer already given stays, so Undo doesn't vanish.
+    final Merchant? asked = nextStep != null && ask.answer == null
+        ? null
+        : ask.showing(d.askAbout);
     final bool askFirst = asked != null && (ask.onTop || nothingSorted(d));
     final Widget? question = asked == null
         ? null
@@ -157,7 +193,11 @@ class KerbHomeView extends StatelessWidget {
       if (stale)
         StaleStrip(
             lastUpdated: status.lastSyncAt?.toLocal(),
-            reconnect: reconnect,
+            button: finish
+                ? 'Finish'
+                : reconnect
+                    ? 'Reconnect'
+                    : 'Update now',
             onTap: reconnect ? onConnect : onUpdate),
       WantsCard(
         data: d,
@@ -165,16 +205,24 @@ class KerbHomeView extends StatelessWidget {
         // spend.
         shown: stale ? 3 : 4,
         asking: asked != null && ask.answer == null,
+        onMerchant: onMerchant,
+        onSort: onSort,
         onReview: onReview,
       ),
       if (askFirst) question!,
       safe,
       if (toCheck != null) ToCheckRow(count: toCheck!, onTap: onCheck),
       if (billsShort) billsCard,
+      if (nextStep != null) nextStep!,
       if (!askFirst && question != null) question,
       if (kindOf != null && entries.isNotEmpty)
         RecentCard(
-            entries: entries, kindOf: kindOf!, now: now, onSeeAll: onSeeAll),
+            entries: entries,
+            kindOf: kindOf!,
+            guessed: guessed,
+            now: now,
+            onTap: onEntry,
+            onSeeAll: onSeeAll),
       if (plans.isNotEmpty)
         KerbCard(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),

@@ -67,6 +67,32 @@ void main() {
     expect(findDuplicate(monzo, [applePay])?.id, 'a1');
   });
 
+  test('short names and filler words do not make two shops the same', () {
+    for (final (String a, String b) in [
+      ('EE', 'Costa Coffee'),
+      ('BP', 'Webpals'),
+      ('M&S', 'Williams Bros'),
+      ('Marks and Spencer', 'Bath and Body Works'),
+      ('Booking.com', 'Amazon.com'),
+      ('Made for You', 'Toys for All'),
+    ]) {
+      expect(merchantsSimilar(a, b), isFalse, reason: '$a / $b');
+      expect(merchantsSimilar(b, a), isFalse, reason: '$b / $a');
+    }
+    for (final (String a, String b) in [
+      ('EE', 'EE Limited'),
+      ('BP', 'BP Connect Hythe'),
+      ('M&S', 'M&S Simply Food'),
+      ('H&M', 'HM'),
+      ('Amazon', 'AMZN AMAZON.CO.UK'),
+      ('Sainsburys', "Sainsbury's Local"),
+      ('Tesco Express', 'TESCOEXPRESS 1234'),
+    ]) {
+      expect(merchantsSimilar(a, b), isTrue, reason: '$a / $b');
+      expect(merchantsSimilar(b, a), isTrue, reason: '$b / $a');
+    }
+  });
+
   test('normaliseMerchant strips processor prefixes and noise', () {
     expect(normaliseMerchant('SQ *BLUE BOTTLE #22'), 'blue bottle');
     expect(normaliseMerchant('Tesco Stores Ltd'), 'tesco');

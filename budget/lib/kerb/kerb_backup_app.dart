@@ -4,6 +4,8 @@
 import 'package:budget/database/tables.dart';
 import 'package:budget/kerb/kerb_backup.dart';
 import 'package:budget/kerb/kerb_store.dart';
+import 'package:budget/kerb/monzo/monzo_app.dart';
+import 'package:budget/kerb/monzo/monzo_sync.dart';
 import 'package:budget/kerb/shortcuts/apple_pay_app.dart';
 import 'package:budget/struct/databaseGlobal.dart';
 import 'package:flutter/foundation.dart';
@@ -17,8 +19,21 @@ Future<void> kerbSaveStateForBackup() async {
   ));
 }
 
-/// First launch after a restore. Does nothing at any other time.
+/// As Kerb opens, before anything is shown: finishes a restore, then brings an
+/// older database's categories in line with Monzo's.
 Future<void> kerbFinishRestore() async {
+  await _finishRestore();
+  final KerbStore store = KerbStore.instance;
+  if (await kerbRestorePending(store)) return;
+  try {
+    await monzoService.sync.useMonzoCategories();
+  } catch (e) {
+    debugPrint("Kerb: categories not matched: ${e.runtimeType}");
+  }
+}
+
+/// First launch after a restore. Does nothing at any other time.
+Future<void> _finishRestore() async {
   final KerbStore store = KerbStore.instance;
   if (!await kerbRestorePending(store)) return;
   try {
@@ -27,6 +42,7 @@ Future<void> kerbFinishRestore() async {
         .getSingleOrNull();
     if (!await applyKerbState(store, row?.settingsJSON)) {
       await kerbMarkRestoredWithoutState(store);
+      await store.setString(MonzoSync.categoriesKey, null);
     }
     await kerbClearRestorePending(store);
   } catch (e) {

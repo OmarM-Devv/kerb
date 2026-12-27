@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:budget/functions.dart';
+import 'package:budget/kerb/setup/targets.dart';
 import 'package:budget/pages/addTransactionPage.dart';
 import 'package:budget/struct/firebaseAuthGlobal.dart';
 import 'package:budget/struct/languageMap.dart';
@@ -203,6 +204,8 @@ class _RatingPopupState extends State<RatingPopup> {
 
 Future<bool> shareFeedback(String feedbackText, String feedbackType,
     {String? feedbackEmail, int? selectedStars}) async {
+  // Kerb: this posts to the Cashew developer's server.
+  if (!showLegacyTools) return false;
   loadingIndeterminateKey.currentState?.setVisibility(true);
   bool error = false;
 

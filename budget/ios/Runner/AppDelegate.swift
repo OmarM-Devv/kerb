@@ -24,6 +24,7 @@ import app_links
     // Shortcuts action (LogApplePayIntent.swift) to Dart. Registered before
     // the app_links early return below so it is always available.
     registerKerbApplePayChannel()
+    KerbWidgetChannel.register(with: self)
 
     // Retrieve the link from parameters
     if let url = AppLinks.shared.getLink(launchOptions: launchOptions) {
@@ -48,6 +49,8 @@ import app_links
       name: "dev.omarm.kerb/applepay",
       binaryMessenger: messenger
     )
+    // Kerb: log a payment straight away if Kerb is already running.
+    KerbApplePayQueue.onQueued = { channel.invokeMethod("queued", arguments: nil) }
     channel.setMethodCallHandler { call, result in
       switch call.method {
       // Kerb: the App Intent runs in Runner and uses the same defaults.

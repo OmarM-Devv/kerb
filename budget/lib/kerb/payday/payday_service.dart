@@ -23,7 +23,12 @@ Future<SafeToSpend?> loadSafeToSpend({
   final int? held = await readReserve(
       store ?? KerbStore.instance, budgetPayPeriod(settings, list, at));
   if (held == null) return null;
+  // Without a balance, rent that left today must still not count as today's
+  // spending.
+  final notes = await readBalanceNotes(store ?? KerbStore.instance, at, at);
   return computeSafeToSpend(settings, list, at,
       heldPence: held,
+      billsToday: notes.billsToday,
+      carried: notes.carried,
       balance: await LastBalance.load(store ?? KerbStore.instance, at));
 }

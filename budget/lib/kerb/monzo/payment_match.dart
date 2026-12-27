@@ -100,6 +100,8 @@ class PaymentMatcher {
   }
 
   Fit? _tap(MonzoTransaction t, LedgerTransaction r) {
+    // A tap is always money out, so it's never pay or a refund.
+    if (t.amountPence > 0) return null;
     final LoggedTap? logged = taps[r.pk];
     final Fit? fit = fitTap(
       sameAmount: (logged?.pence ?? r.pence) == t.amountPence,

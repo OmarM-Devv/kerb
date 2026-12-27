@@ -104,6 +104,7 @@ class AddTransactionPage extends StatefulWidget {
     this.selectedNotes,
     this.startInitialAddTransactionSequence = true,
     this.transferBalancePopup = false,
+    this.askAmountOnly = false,
     required this.routesToPopAfterDelete,
   }) : super(key: key);
 
@@ -124,6 +125,8 @@ class AddTransactionPage extends StatefulWidget {
   final String? selectedNotes;
   final bool startInitialAddTransactionSequence;
   final bool transferBalancePopup;
+  // Kerb: the category is already known, so go straight to the amount.
+  final bool askAmountOnly;
 
   @override
   _AddTransactionPageState createState() => _AddTransactionPageState();
@@ -772,6 +775,10 @@ class _AddTransactionPageState extends State<AddTransactionPage>
         }
         // Kerb: start directly with the transaction.
         if (widget.startInitialAddTransactionSequence == false) return;
+        if (widget.askAmountOnly) {
+          selectAmountPopup(next: addAndClose, nextLabel: textAddTransaction);
+          return;
+        }
         if (appStateSettings["askForTransactionTitle"]) {
           openBottomSheet(
             context,
@@ -926,15 +933,17 @@ class _AddTransactionPageState extends State<AddTransactionPage>
 
     if (mainAndSubcategory.main != null &&
         mainAndSubcategory.ignoredSubcategorySelection == false) {
-      selectAmountPopup(
-        next: () async {
-          await addTransaction();
-          popRoute(context);
-          popRoute(context);
-        },
-        nextLabel: textAddTransaction,
-      );
+      selectAmountPopup(next: addAndClose, nextLabel: textAddTransaction);
     }
+  }
+
+  // Kerb: closes the amount sheet and this page, once. A second tap while the
+  // first is saving used to close whatever was behind them too, and a failed
+  // save closed them as if it had worked.
+  Future<void> addAndClose() async {
+    if (!await addTransaction() || !mounted) return;
+    popRoute(context);
+    popRoute(context);
   }
 
   selectAmountPopup({VoidCallback? next, String? nextLabel}) async {

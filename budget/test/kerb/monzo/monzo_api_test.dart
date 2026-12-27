@@ -216,7 +216,8 @@ void main() {
       expect(reqs[1].url.queryParameters['before'], '2025-01-30T23:59:59Z');
       expect(reqs[2].url.queryParameters['since'], 'tx_0199');
       // Then one request per later 30-day window, the last one open-ended.
-      expect(reqs[3].url.queryParameters['since'], '2025-01-30T23:59:59Z');
+      // A second before the last one ended, so an edge can't be missed.
+      expect(reqs[3].url.queryParameters['since'], '2025-01-30T23:59:58Z');
       expect(reqs.last.url.queryParameters.containsKey('before'), isFalse);
     });
 

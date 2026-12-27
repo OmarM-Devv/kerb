@@ -1,55 +1,71 @@
 // Kerb: the Apple Pay auto-log setup steps, shown in ShortcutsSetupPage.
 // Keep in sync with docs/SHORTCUTS-SETUP.md.
+//
+// iOS 27 moved automations inside shortcuts, so the two sets differ.
 
 const String applePayUrlTemplate =
     "kerb://applepay?merchant=[Merchant]&amount=[Amount]&card=[Card or Pass]";
 
-/// Shared first steps: create the Transaction automation (iOS 17 / 18).
-const List<String> automationSteps = [
-  "Open Kerb once after installing or updating it, so iOS knows about its "
-      "Shortcuts action.",
-  "Open the Shortcuts app and tap Automation at the bottom.",
-  "Tap + (top right), or New Automation if you have none yet.",
-  "Scroll down and choose Transaction.",
-  "Under When I Tap, choose your cards: select your Monzo card in Wallet "
-      "(and any other card you pay with). Leave Merchant and Category as Any.",
-  "Choose Run Immediately (not Run After Confirmation). You can turn off "
-      "Notify When Run.",
-  "Tap Next, then New Blank Automation.",
+const int _newShortcutsApp = 27;
+
+/// 27 from "Version 27.1 (Build 24B83)", null if it can't be read.
+int? iosMajorVersion(String osVersion) {
+  final RegExpMatch? m = RegExp(r"(\d+)(\.\d+)*").firstMatch(osVersion);
+  return m == null ? null : int.parse(m.group(1)!);
+}
+
+/// Which set of steps to show. Unknown counts as the current iOS.
+bool automationsInsideShortcuts(int? iosMajor) =>
+    iosMajor == null || iosMajor >= _newShortcutsApp;
+
+/// Both are Apple's documented links. The first opens a new shortcut.
+Uri shortcutsUrl({required bool insideShortcuts}) => Uri.parse(
+    insideShortcuts ? "shortcuts://create-shortcut" : "shortcuts://");
+
+const String _addAction = "Search for Kerb and add Log Apple Pay payment.";
+const String _card = "tap the arrow to see Card and pick Card or Pass. "
+    "Skip Card if you only pay with Monzo.";
+
+/// iOS 27 and later.
+const List<String> newSteps = [
+  "Start a new shortcut in Shortcuts (+). If it asks what the shortcut "
+      "should do, tap Edit.",
+  "Search for Automation, then choose Wallet. Leave it on Any Card.",
+  "Tap the arrow on that block. Keep Automation on and turn Confirm Before "
+      "Run off.",
+  _addAction,
+  "Tap Amount, then Select Variable, then Transaction. Tap Transaction again "
+      "and pick Amount.",
+  "Do the same for Merchant, picking Merchant. Then $_card",
+  "Tap the info button, then Privacy, and turn on Allow Running When Locked.",
 ];
 
-/// Recommended: the Kerb App Intent. Doesn't open Kerb.
-const List<String> appIntentSteps = [
-  "Tap Add Action, search for Kerb and choose Log Apple Pay payment.",
-  "Tap the Merchant field and choose Shortcut Input. Then tap the blue "
-      "Shortcut Input variable and pick Merchant.",
-  "Do the same for Amount (pick Amount) and Card (pick Card or Pass).",
-  "Leave Show When Run on if available for the food-out dialog. Tap Done.",
-];
-
-/// Alternative: open a kerb:// link. Opens Kerb for a moment every time.
-const List<String> urlSteps = [
-  "Tap Add Action and add URL Encode. Tap its input, choose Shortcut Input, "
-      "then tap the variable and pick Merchant.",
-  "Add two more URL Encode actions the same way for Amount and for "
-      "Card or Pass.",
-  "Add the Open URLs action. In its URL type kerb://applepay?merchant= and "
-      "insert the first URL Encoded Text, then type &amount= and insert the "
-      "second, then &card= and insert the third.",
+/// iOS 17 to 26.
+const List<String> oldSteps = [
+  "In Shortcuts, tap Automation, then + or New Automation.",
+  "Choose Wallet (called Transaction on iOS 17 and 18).",
+  "Tick the cards you pay with, choose Run Immediately and tap Next.",
+  "Tap Create New Shortcut or New Blank Automation.",
+  _addAction,
+  "Tap Amount, then Select Variable, then Shortcut Input. Tap Shortcut Input "
+      "again and pick Amount.",
+  "Do the same for Merchant, picking Merchant. Then $_card",
   "Tap Done.",
 ];
 
+/// If the action isn't listed: open a kerb:// link, which opens Kerb briefly.
+const List<String> urlSteps = [
+  "Add a URL Encode action for the payment's Merchant, one for its Amount and "
+      "one for its Card or Pass. The payment is called Shortcut Input, or "
+      "Transaction on iOS 27.",
+  "Add Open URLs and paste the link below. Replace each part in brackets with "
+      "the matching URL Encoded Text.",
+];
+
 const List<String> setupNotes = [
-  "The automation only runs when you pay by tapping your iPhone or Apple "
-      "Watch with Apple Pay. Paying online with card details, or with the "
-      "physical card, isn't logged: Monzo sync picks those up.",
-  "The App Intent logs the payment in the background and Kerb adds it the "
-      "next time you open the app. The link version opens Kerb briefly and "
-      "logs straight away.",
-  "No double counting with Monzo: if Monzo sync already imported the same "
-      "payment (same amount, similar merchant, within 36 hours), the Apple Pay "
-      "log is skipped, and a later Monzo import links to the Apple Pay entry "
-      "instead of adding a second one.",
-  "If iOS delivers the same payment twice within 2 minutes, it is only "
-      "logged once.",
+  "This logs taps with your iPhone or Apple Watch. Monzo sync adds online and "
+      "physical card payments.",
+  "You don't need to open Kerb when you pay. A message shows what's left of "
+      "your eating-out week, and the payment is in Kerb next time you open it.",
+  "A payment Monzo also reports is only counted once.",
 ];

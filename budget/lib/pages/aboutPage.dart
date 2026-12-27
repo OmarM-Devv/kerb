@@ -1,6 +1,8 @@
 import 'dart:math';
 import 'package:budget/database/platform/shared.dart';
 import 'package:budget/functions.dart';
+import 'package:budget/kerb/monzo/monzo_app.dart';
+import 'package:budget/kerb/setup/targets.dart';
 import 'package:budget/main.dart';
 import 'package:budget/pages/accountsPage.dart';
 import 'package:budget/pages/addTransactionPage.dart';
@@ -17,7 +19,6 @@ import 'package:budget/widgets/navigationSidebar.dart';
 import 'package:budget/widgets/openBottomSheet.dart';
 import 'package:budget/widgets/openPopup.dart';
 import 'package:budget/widgets/framework/pageFramework.dart';
-import 'package:budget/widgets/ratingPopup.dart';
 import 'package:budget/widgets/showChangelog.dart';
 import 'package:budget/widgets/tappable.dart';
 import 'package:budget/widgets/textWidgets.dart';
@@ -763,7 +764,10 @@ void deleteAllDataFlow(BuildContext context) {
     icon: appStateSettings["outlinedIcons"]
         ? Icons.warning_outlined
         : Icons.warning_rounded,
-    onExtraLabel2: "erase-synced-data-and-cloud-backups".tr(),
+    // Kerb: there are no cloud copies to erase.
+    onExtraLabel2: showLegacyTools
+        ? "erase-synced-data-and-cloud-backups".tr()
+        : null,
     onExtra2: () {
       popRoute(context);
       openBottomSheet(
@@ -858,40 +862,19 @@ class AboutLinks extends StatelessWidget {
             _buildTappable(
               context: context,
               isExternalLink: true,
-              onTap: () => openUrl("https://github.com/jameskokoska/Cashew"),
+              onTap: () => openUrl("https://github.com/OmarM-Devv/kerb"),
               icon: MoreIcons.github,
               text: "app-is-open-source".tr(namedArgs: {"app": globalAppName}),
             ),
             const HorizontalBreak(padding: EdgeInsetsDirectional.zero),
+            // Kerb: Cashew's FAQ, feedback form and privacy policy aren't
+            // about this app, so its home page is the only link kept.
             _buildTappable(
               context: context,
               isExternalLink: true,
-              onTap: () => openUrl("https://cashewapp.web.app/faq.html"),
-              icon: appStateSettings["outlinedIcons"]
-                  ? Icons.live_help_outlined
-                  : Icons.live_help_rounded,
-              text: "guide-and-faq".tr(),
-            ),
-            const HorizontalBreak(padding: EdgeInsetsDirectional.zero),
-            _buildTappable(
-              context: context,
-              isExternalLink: false,
-              onTap: () =>
-                  openBottomSheet(context, RatingPopup(), fullSnap: true),
-              icon: appStateSettings["outlinedIcons"]
-                  ? Icons.rate_review_outlined
-                  : Icons.rate_review_rounded,
-              text: "feedback".tr(),
-            ),
-            const HorizontalBreak(padding: EdgeInsetsDirectional.zero),
-            _buildTappable(
-              context: context,
-              isExternalLink: true,
-              onTap: () => openUrl("http://cashewapp.web.app/policy.html"),
-              icon: appStateSettings["outlinedIcons"]
-                  ? Icons.policy_outlined
-                  : Icons.policy_rounded,
-              text: "privacy-policy".tr(),
+              onTap: () => openUrl("https://github.com/jameskokoska/Cashew"),
+              icon: MoreIcons.github,
+              text: "Cashew, the app Kerb is built on",
             ),
             const HorizontalBreak(padding: EdgeInsetsDirectional.zero),
             _buildTappable(
@@ -988,6 +971,13 @@ class AboutDeepLinking extends StatelessWidget {
 Future clearDatabase(BuildContext context) async {
   openLoadingPopup(context);
   await discardRestoredDB(); // Kerb: or it would come back on the next launch
+  try {
+    // Kerb: the login lives in the Keychain, which outlives the app's data. Left
+    // there, the next launch would import every payment again.
+    await monzoService.disconnect();
+  } catch (e) {
+    debugPrint("Kerb: Monzo not disconnected: ${e.runtimeType}");
+  }
   await Future.wait([database.deleteEverything(), sharedPreferences.clear()]);
   await database.close();
   popRoute(context);

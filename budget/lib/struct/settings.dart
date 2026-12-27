@@ -76,12 +76,15 @@ Future<bool> initializeSettings() async {
     }
   }
 
-  // Kerb: put back what was saved with a just-restored backup.
-  await kerbFinishRestore();
-
   appStateSettings = userSettings;
+
+  // Kerb: put back what was saved with a just-restored backup. It reads the
+  // settings, so they come first.
+  await kerbFinishRestore();
   print(
       "App settings loaded: if logging is enabled, logs will now be captured");
+
+  stopAskingForTitleOnce(appStateSettings);
 
   // Do some actions based on loaded settings
   if (appStateSettings["accentSystemColor"] == true) {
@@ -160,6 +163,17 @@ Future<bool> initializeSettings() async {
   }
 
   return true;
+}
+
+/// Kerb: adding a payment used to start with a title box he had to get past.
+/// Defaults are saved on first launch, so a phone that already has Kerb still
+/// holds the old one. Changed once, and not if he uses the notes box that comes
+/// with it; turning it back on in settings sticks.
+void stopAskingForTitleOnce(Map<String, dynamic> settings) {
+  if (settings["titleDefaultChanged"] == true) return;
+  settings["titleDefaultChanged"] = true;
+  if (settings["askForTransactionNoteWithTitle"] == true) return;
+  settings["askForTransactionTitle"] = false;
 }
 
 // setAppStateSettings

@@ -16,6 +16,9 @@ void _open(BuildContext context, Widget page) {
   Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
 }
 
+/// All of this period's planned savings has left the account.
+bool _moved(PayPlan plan) => plan.savings > 0 && savings.moved >= plan.savings;
+
 class SavingsCard extends StatelessWidget {
   const SavingsCard({super.key}) : _row = false;
 
@@ -33,7 +36,9 @@ class SavingsCard extends StatelessWidget {
           return KerbPlanRow(
               title: 'Savings',
               detail: plan != null
-                  ? '${_money(plan.savings)} planned this period'
+                  ? _moved(plan)
+                      ? '${_money(plan.savings)} moved this period'
+                      : '${_money(plan.savings)} planned this period'
                   : goal.target != null
                       ? '${_money(goal.saved)} of ${_money(goal.target!)} saved'
                       : 'Set a goal',
@@ -159,7 +164,7 @@ class _SavingsPageState extends State<SavingsPage> {
                       'pay cycle${p.everydayCycles == 1 ? '' : 's'}'
                   : 'Category caps',
               -p.living),
-        _line('Food out · ${_money(p.weekly)} × ${p.period.lengthInDays}/7',
+        _line('Eating out · ${_money(p.weekly)} × ${p.period.lengthInDays}/7',
             -p.food),
         const Divider(),
         _line('Planned savings', p.savings),
@@ -180,9 +185,9 @@ class _SavingsPageState extends State<SavingsPage> {
                   'No payments recorded for that cycle. Import history in Review.')
             else ...[
               _line('Kept · money in less money out', report.kept),
-              _line('Food out · target ${_money(report.target)}', report.food),
+              _line('Eating out · target ${_money(report.target)}', report.food),
               const Divider(),
-              const Text('Top leaks · wants, waste and food out'),
+              const Text('Top leaks · wants, waste and eating out'),
               if (report.leaks.isEmpty) const Text('None identified'),
               for (final m in report.leaks) _line(m.name, m.total),
             ],
@@ -222,9 +227,17 @@ class _SavingsPageState extends State<SavingsPage> {
                   if (f != null) ...[
                     Text('Save ${_money(f.current.savings)} this cycle',
                         style: theme.textTheme.headlineSmall),
-                    if (f.current.savings > 0 && (savings.fund?.left ?? 0) > 0)
-                      Text(
-                          'Goes to ${savingsDestination(f.current.savings, savings.fund!.left, formatGbpCompact)}'),
+                    if (_moved(f.current))
+                      const Text('Done. It has left your Monzo balance.')
+                    else ...[
+                      if (savings.moved > 0)
+                        Text('${_money(savings.moved)} moved, '
+                            '${_money(f.current.savings - savings.moved)} to go'),
+                      if (f.current.savings > 0 &&
+                          (savings.fund?.left ?? 0) > 0)
+                        Text(
+                            'Goes to ${savingsDestination(f.current.savings - savings.moved, savings.fund!.left, formatGbpCompact)}'),
+                    ],
                     Text('Next payday · ${formatShortDate(f.period.end)}'),
                     ExpansionTile(
                         title: const Text('How it adds up'),

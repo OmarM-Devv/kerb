@@ -4,8 +4,10 @@
 import 'dart:convert';
 
 import 'package:budget/database/tables.dart';
+import 'package:budget/kerb/categorise/monzo_categories.dart';
 import 'package:budget/kerb/monzo/monzo_ledger.dart';
 import 'package:budget/kerb/shortcuts/apple_pay_card.dart';
+import 'package:budget/kerb/widgets/cash_app.dart' show cashAccountPk;
 import 'package:budget/pages/addWalletPage.dart'
     show initializeBalanceCorrectionCategory;
 import 'package:budget/struct/databaseGlobal.dart';
@@ -56,41 +58,64 @@ class CashewMonzoLedger implements MonzoLedger {
   Future<List<LedgerCategory>> mainCategories() async {
     final List<TransactionCategory> all = await database.getAllCategories();
     return all
-        .map((c) => LedgerCategory(pk: c.categoryPk, income: c.income))
+        .map((c) =>
+            LedgerCategory(pk: c.categoryPk, income: c.income, name: c.name))
         .toList();
   }
 
   @override
-  Future<String> ensureExpenseCategory(String name, String iconName,
-      {String? knownPk}) async {
-    final List<TransactionCategory> all = await database.getAllCategories();
-    if (knownPk != null) {
-      for (final TransactionCategory c in all) {
-        if (c.categoryPk == knownPk) return knownPk;
-      }
-    }
-    for (final TransactionCategory c in all) {
-      if (!c.income && c.name.trim().toLowerCase() == name.toLowerCase()) {
-        return c.categoryPk;
-      }
-    }
+  Future<void> createCategory(MonzoCategory c) async {
     final int count = (await database.getTotalCountOfCategories()).first ?? 0;
-    final int rowId = await database.createOrUpdateCategory(
+    await database.createOrUpdateCategory(
       TransactionCategory(
-        categoryPk: "-1",
-        name: name,
-        colour: null,
-        iconName: iconName,
+        categoryPk: c.pk,
+        name: c.name,
+        colour: c.colour,
+        iconName: c.icon,
         dateCreated: DateTime.now(),
         dateTimeModified: null,
         order: count,
-        income: false,
+        income: c.income,
       ),
-      insert: true,
       updateSharedEntry: false,
     );
-    return (await database.getCategoryFromRowId(rowId)).categoryPk;
   }
+
+  @override
+  Future<void> renameCategory(String pk, String from, String to) =>
+      (database.update(database.categories)
+            ..where((c) => c.categoryPk.equals(pk) & c.name.equals(from)))
+          .write(CategoriesCompanion(name: Value(to)));
+
+  @override
+  Future<bool> categoryDeleted(String pk) async =>
+      (await database.getAllDeleteLogs()).any((l) =>
+          l.type == DeleteLogType.TransactionCategory && l.entryPk == pk);
+
+  @override
+  Future<Set<String>> budgetedCategories() async => {
+        for (final Budget b in await database.getAllBudgets())
+          ...?b.categoryFks,
+      };
+
+  @override
+  Future<Set<String>> refile(Map<String, ({String from, String to})> moves) =>
+      database.transaction(() async {
+        final Set<String> done = {};
+        for (final MapEntry<String, ({String from, String to})> e
+            in moves.entries) {
+          final int changed = await (database.update(database.transactions)
+                ..where((t) =>
+                    t.transactionPk.equals(e.key) &
+                    t.categoryFk.equals(e.value.from) &
+                    t.subCategoryFk.isNull()))
+              .write(TransactionsCompanion(categoryFk: Value(e.value.to)));
+          if (changed > 0 ||
+              (await database.tryGetTransactionFromPk(e.key))?.categoryFk ==
+                  e.value.to) done.add(e.key);
+        }
+        return done;
+      });
 
   @override
   Future<String> ensureOwnTransferCategory() async =>
@@ -166,9 +191,11 @@ class CashewMonzoLedger implements MonzoLedger {
   @override
   Future<List<LedgerTransaction>> rowsBetween(
       DateTime start, DateTime end) async {
+    // Cash is never a card payment, whatever the amount.
+    final String? cash = await cashAccountPk();
     final Set<String> pounds = {
       for (final TransactionWallet w in await database.getAllWallets())
-        if ((w.currency ?? "gbp") == "gbp") w.walletPk
+        if ((w.currency ?? "gbp") == "gbp" && w.walletPk != cash) w.walletPk
     };
     final List<Transaction> rows = await (database.select(database.transactions)
           ..where((t) =>

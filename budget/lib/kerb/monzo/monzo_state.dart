@@ -21,7 +21,7 @@ class MonzoSyncState {
     this.importedCount = 0,
     this.walletPk,
     this.transfersCategoryPk,
-    this.transfersMigrated = false,
+    this.categoriesReadAt,
     this.lastError,
     this.unlinkedFrom,
     this.unlinkedUntil,
@@ -53,9 +53,9 @@ class MonzoSyncState {
   /// The "Transfers" category Kerb created for Monzo `transfers`.
   String? transfersCategoryPk;
 
-  /// Transfers imported before that category existed have been moved out
-  /// of Shopping.
-  bool transfersMigrated;
+  /// When this month and last were last read again, to pick up categories he
+  /// changed in the Monzo app.
+  DateTime? categoriesReadAt;
 
   /// Short, non-sensitive description of the last failure.
   String? lastError;
@@ -79,7 +79,7 @@ class MonzoSyncState {
       importedCount: (j["importedCount"] as num?)?.toInt() ?? 0,
       walletPk: j["walletPk"] as String?,
       transfersCategoryPk: j["transfersCategoryPk"] as String?,
-      transfersMigrated: j["transfersMigrated"] == true,
+      categoriesReadAt: _time(j["categoriesReadAt"]),
       lastError: j["lastError"] as String?,
       unlinkedFrom: _time(j["unlinkedFrom"]),
       unlinkedUntil: _time(j["unlinkedUntil"]),
@@ -101,7 +101,8 @@ class MonzoSyncState {
         if (walletPk != null) "walletPk": walletPk,
         if (transfersCategoryPk != null)
           "transfersCategoryPk": transfersCategoryPk,
-        if (transfersMigrated) "transfersMigrated": true,
+        if (categoriesReadAt != null)
+          "categoriesReadAt": categoriesReadAt!.toUtc().toIso8601String(),
         if (lastError != null) "lastError": lastError,
         if (unlinkedFrom != null)
           "unlinkedFrom": unlinkedFrom!.toUtc().toIso8601String(),
@@ -128,6 +129,9 @@ class MonzoImportRecord {
     this.typedIn = false,
     this.unsure = false,
     this.verify = false,
+    this.filed = false,
+    this.chosen = false,
+    this.movingTo,
   });
 
   /// App transactionPk.
@@ -168,6 +172,17 @@ class MonzoImportRecord {
   /// The row came from an older database: compare it with Monzo once.
   bool verify;
 
+  /// [categoryPk] follows Monzo's own categories. Older builds folded General,
+  /// Family and others into Shopping.
+  bool filed;
+
+  /// He put this payment in its category himself, so Monzo's doesn't matter.
+  bool chosen;
+
+  /// Kerb is moving the row to this category. Saved first, so a move cut
+  /// short is finished, not taken for his choice.
+  String? movingTo;
+
   Map<String, dynamic> toJson() => {
         "pk": pk,
         "c": categoryPk,
@@ -184,6 +199,9 @@ class MonzoImportRecord {
         if (typedIn) "h": 1,
         if (unsure) "u": 1,
         if (verify) "v": 1,
+        if (filed) "f": 1,
+        if (chosen) "o": 1,
+        if (movingTo != null) "to": movingTo,
       };
 
   static MonzoImportRecord? fromJson(dynamic j) {
@@ -206,6 +224,9 @@ class MonzoImportRecord {
       typedIn: j["h"] == 1,
       unsure: j["u"] == 1,
       verify: j["v"] == 1,
+      filed: j["f"] == 1,
+      chosen: j["o"] == 1,
+      movingTo: j["to"] as String?,
     );
   }
 }

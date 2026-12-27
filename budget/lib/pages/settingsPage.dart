@@ -7,22 +7,19 @@ import 'package:budget/pages/addTransactionPage.dart';
 import 'package:budget/pages/billSplitter.dart';
 import 'package:budget/pages/budgetsListPage.dart';
 import 'package:budget/pages/creditDebtTransactionsPage.dart';
-import 'package:budget/pages/editHomePage.dart';
-import 'package:budget/pages/editObjectivesPage.dart';
 import 'package:budget/pages/homePage/homePageNetWorth.dart';
 import 'package:budget/pages/objectivesListPage.dart';
 import 'package:budget/pages/transactionsListPage.dart';
 import 'package:budget/pages/upcomingOverdueTransactionsPage.dart';
 import 'package:budget/struct/currencyFunctions.dart';
+import 'package:budget/struct/databaseGlobal.dart';
 import 'package:budget/struct/defaultPreferences.dart';
 import 'package:budget/struct/languageMap.dart';
 import 'package:budget/struct/navBarIconsData.dart';
 import 'package:budget/widgets/animatedExpanded.dart';
-import 'package:budget/widgets/dropdownSelect.dart';
 import 'package:budget/widgets/exportDB.dart';
 import 'package:budget/widgets/importCSV.dart';
 import 'package:budget/widgets/exportCSV.dart';
-import 'package:budget/pages/autoTransactionsPageEmail.dart';
 import 'package:budget/pages/activityPage.dart';
 import 'package:budget/pages/editAssociatedTitlesPage.dart';
 import 'package:budget/pages/editBudgetPage.dart';
@@ -30,7 +27,6 @@ import 'package:budget/pages/editCategoriesPage.dart';
 import 'package:budget/pages/editWalletsPage.dart';
 import 'package:budget/pages/notificationsPage.dart';
 import 'package:budget/pages/subscriptionsPage.dart';
-import 'package:budget/widgets/accountAndBackup.dart';
 import 'package:budget/widgets/importDB.dart';
 import 'package:budget/widgets/navigationFramework.dart';
 import 'package:budget/widgets/notificationsSettings.dart';
@@ -38,7 +34,6 @@ import 'package:budget/widgets/openBottomSheet.dart';
 import 'package:budget/widgets/framework/pageFramework.dart';
 import 'package:budget/widgets/openPopup.dart';
 import 'package:budget/widgets/radioItems.dart';
-import 'package:budget/widgets/ratingPopup.dart';
 import 'package:budget/widgets/restartApp.dart';
 import 'package:budget/widgets/selectAmount.dart';
 import 'package:budget/widgets/selectColor.dart';
@@ -92,260 +87,129 @@ class MoreActionsPageState extends State<MoreActionsPage> {
     return OrientationBuilder(builder: (context, _) {
       return PageFramework(
         key: pageState,
-        title: "more-actions".tr(),
+        title: "settings".tr(),
         backButton: false,
         horizontalPaddingConstrained: true,
-        actions: [
-          CustomPopupMenuButton(
-            showButtons: true,
-            keepOutFirst: true,
-            items: [
-              if (appStateSettings["showFAQAndHelpLink"] == true)
-                DropdownItemMenu(
-                  id: "open-faq",
-                  label: "faq".tr(),
-                  icon: appStateSettings["outlinedIcons"]
-                      ? Icons.live_help_outlined
-                      : Icons.live_help_rounded,
-                  action: () {
-                    openUrl("https://cashewapp.web.app/faq.html");
-                  },
-                ),
-            ],
-          ),
-        ],
-        listWidgets: [
-          // Kerb: local settings only.
-          MorePages()
-        ],
+        listWidgets: [MorePages()],
       );
     });
   }
 }
 
-class MorePages extends StatelessWidget {
+// Kerb: the settings he needs, each saying what it does and how it's set now.
+// Everything else is behind "More settings".
+class MorePages extends StatefulWidget {
   const MorePages({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    bool hasSideNavigation = getIsFullScreen(context);
+  State<MorePages> createState() => _MorePagesState();
+}
 
-    return Padding(
-      padding: const EdgeInsetsDirectional.symmetric(horizontal: 4),
-      child: Column(
-        children: [
-          if (hasSideNavigation == false)
-            Row(
-              children: [
-                Expanded(
-                  flex: 1,
-                  child: SettingsContainerOpenPage(
-                    openPage: SettingsPageFramework(
-                      key: settingsPageFrameworkStateKey,
-                    ),
-                    title: navBarIconsData["settings"]!.labelLong.tr(),
-                    icon: navBarIconsData["settings"]!.iconData,
-                    description: appStateSettings["showExtraInfoText"] == false
-                        ? null
-                        : "settings-and-customization-description".tr(),
-                    isOutlined: true,
-                    // description: "Theme, Language, CSV Import",
-                    isWideOutlined: true,
-                  ),
-                ),
-              ],
-            ),
-          if (hasSideNavigation == false)
-            Row(
-              children: [
-                Expanded(
-                  child: SettingsContainerOpenPage(
-                    openPage: WalletDetailsPage(wallet: null),
-                    title: navBarIconsData["allSpending"]!.labelLong.tr(),
-                    icon: navBarIconsData["allSpending"]!.iconData,
-                    description: appStateSettings["showExtraInfoText"] == false
-                        ? null
-                        : "all-spending-description".tr(),
-                    isOutlined: true,
-                    isWideOutlined: true,
-                  ),
-                ),
-              ],
-            ),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // Expanded(
-              //   child: Padding(
-              //     padding: EdgeInsetsDirectional.symmetric(vertical: 5, horizontal: 4),
-              //     child: SettingsContainer(
-              //       onTap: () {
-              //         openUrl("https://github.com/jameskokoska/Cashew");
-              //       },
-              //       title: "open-source".tr(),
-              //       icon: MoreIcons.github,
-              //       isOutlined: true,
-              //     ),
-              //   ),
-              // ),
-              Expanded(
-                child: SettingsContainerOpenPage(
-                  openPage: AboutPage(),
-                  title: "about-app".tr(namedArgs: {"app": globalAppName}),
-                  icon: navBarIconsData["about"]!.iconData,
-                  isOutlined: true,
-                ),
-              ),
-              Expanded(
-                child: Padding(
-                  padding: EdgeInsetsDirectional.symmetric(
-                      vertical: 5, horizontal: 4),
-                  child: SettingsContainer(
-                    onTap: () {
-                      openBottomSheet(context, RatingPopup(), fullSnap: true);
-                    },
-                    title: "feedback".tr(),
-                    icon: appStateSettings["outlinedIcons"]
-                        ? Icons.rate_review_outlined
-                        : Icons.rate_review_rounded,
-                    isOutlined: true,
-                  ),
-                ),
-              ),
-            ],
+class _MorePagesState extends State<MorePages> {
+  // The rows show current values, which change on the pages they open.
+  void refresh() {
+    if (mounted) setState(() {});
+  }
+
+  String get appearance => switch (appStateSettings["theme"]) {
+        "light" => "Light",
+        "dark" || "black" => "Dark",
+        _ => "Same as your iPhone",
+      };
+
+  String get backup {
+    final DateTime? saved = DateTime.tryParse(
+        sharedPreferences.getString(lastBackupSavedKey) ?? "");
+    return saved == null
+        ? "Save a copy of everything, or bring one back"
+        : "Last saved " + getWordedDateShort(saved, lowerCaseTodayTomorrow: true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool outlined = appStateSettings["outlinedIcons"] == true;
+    return Column(
+      children: [
+        SettingsContainerOpenPage(
+          openPage: KerbHubPage(),
+          title: "Your money",
+          description: "Payday, bills, limits, savings, Monzo and Apple Pay",
+          icon: outlined ? Icons.savings_outlined : Icons.savings_rounded,
+        ),
+        SettingsContainerOpenPage(
+          openPage: AppearancePage(),
+          onClosed: refresh,
+          title: "Appearance",
+          description: appearance,
+          icon: outlined ? Icons.palette_outlined : Icons.palette_rounded,
+        ),
+        if (notificationsGlobalEnabled)
+          SettingsContainerOpenPage(
+            openPage: NotificationsPage(),
+            onClosed: refresh,
+            title: "Notifications",
+            description: appStateSettings["notifications"] == true
+                ? "Daily reminder on"
+                : "Daily reminder off",
+            icon: outlined
+                ? Icons.notifications_outlined
+                : Icons.notifications_rounded,
           ),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              appStateSettings["showBillSplitterShortcut"] == true &&
-                      hasSideNavigation == false
-                  ? Expanded(
-                      child: SettingsContainerOpenPage(
-                        openPage: BillSplitter(),
-                        title: "bill-splitter".tr(),
-                        icon: appStateSettings["outlinedIcons"]
-                            ? Icons.summarize_outlined
-                            : Icons.summarize_rounded,
-                        isOutlined: true,
-                      ),
-                    )
-                  : notificationsGlobalEnabled
-                      ? Expanded(
-                          child: SettingsContainerOpenPage(
-                            openPage: NotificationsPage(),
-                            title: navBarIconsData["notifications"]!.label.tr(),
-                            icon: navBarIconsData["notifications"]!.iconData,
-                            isOutlined: true,
-                          ),
-                        )
-                      : SizedBox.shrink(),
-            ],
-          ),
-          if (hasSideNavigation == false)
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Expanded(
-                  child: SettingsContainerOpenPage(
-                    openPage: SubscriptionsPage(),
-                    title: navBarIconsData["subscriptions"]!.label.tr(),
-                    icon: navBarIconsData["subscriptions"]!.iconData,
-                    isOutlined: true,
-                  ),
-                ),
-                Expanded(
-                  child: SettingsContainerOpenPage(
-                    openPage:
-                        UpcomingOverdueTransactions(overdueTransactions: null),
-                    title: navBarIconsData["scheduled"]!.label.tr(),
-                    icon: navBarIconsData["scheduled"]!.iconData,
-                    isOutlined: true,
-                  ),
-                ),
-              ],
-            ),
-          if (showLegacyTools && !hasSideNavigation)
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Expanded(
-                  child: SettingsContainerOpenPage(
-                    openPage: ObjectivesListPage(
-                      backButton: true,
-                    ),
-                    title: navBarIconsData["goals"]!.label.tr(),
-                    icon: navBarIconsData["goals"]!.iconData,
-                    isOutlined: true,
-                  ),
-                ),
-                Expanded(
-                  child: SettingsContainerOpenPage(
-                    openPage: CreditDebtTransactions(isCredit: null),
-                    title: navBarIconsData["loans"]!.label.tr(),
-                    icon: navBarIconsData["loans"]!.iconData,
-                    isOutlined: true,
-                  ),
-                ),
-              ],
-            ),
-          if (hasSideNavigation == false)
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Expanded(
-                  flex: 1,
-                  child: SettingsContainerOpenPage(
-                    isOutlinedColumn: true,
-                    openPage: EditWalletsPage(),
-                    title: navBarIconsData["accountDetails"]!.label.tr(),
-                    icon: navBarIconsData["accountDetails"]!.iconData,
-                    isOutlined: true,
-                  ),
-                ),
-                Expanded(
-                  flex: 1,
-                  child: SettingsContainerOpenPage(
-                    isOutlinedColumn: true,
-                    // If budget page not pinned to home, open budget list page
-                    openPage: appStateSettings["customNavBarShortcut0"] !=
-                                "budgets" &&
-                            appStateSettings["customNavBarShortcut1"] !=
-                                "budgets" &&
-                            appStateSettings["customNavBarShortcut2"] !=
-                                "budgets"
-                        ? BudgetsListPage(enableBackButton: true)
-                        : EditBudgetPage(),
-                    title: navBarIconsData["budgetDetails"]!.label.tr(),
-                    icon: navBarIconsData["budgetDetails"]!.iconData,
-                    iconScale: navBarIconsData["budgetDetails"]!.iconScale,
-                    isOutlined: true,
-                  ),
-                ),
-                Expanded(
-                  flex: 1,
-                  child: SettingsContainerOpenPage(
-                    isOutlinedColumn: true,
-                    openPage: EditCategoriesPage(),
-                    title: navBarIconsData["categoriesDetails"]!.label.tr(),
-                    icon: navBarIconsData["categoriesDetails"]!.iconData,
-                    isOutlined: true,
-                  ),
-                ),
-                Expanded(
-                  flex: 1,
-                  child: SettingsContainerOpenPage(
-                    isOutlinedColumn: true,
-                    openPage: EditAssociatedTitlesPage(),
-                    title: navBarIconsData["titlesDetails"]!.label.tr(),
-                    icon: navBarIconsData["titlesDetails"]!.iconData,
-                    isOutlined: true,
-                  ),
-                )
-              ],
-            ),
-          if (hasSideNavigation) SettingsPageContent(),
-        ],
-      ),
+        BiometricsSettingToggle(),
+        SettingsContainerOpenPage(
+          openPage: BackupPage(),
+          onClosed: refresh,
+          title: "Backup",
+          description: backup,
+          icon: outlined ? Icons.save_outlined : Icons.save_rounded,
+        ),
+        SettingsContainerOpenPage(
+          openPage: SettingsPageFramework(key: settingsPageFrameworkStateKey),
+          onClosed: refresh,
+          title: "More settings",
+          description: "Accounts, categories, spreadsheets. You can skip these",
+          icon: outlined ? Icons.tune_outlined : Icons.tune_rounded,
+        ),
+        SettingsContainerOpenPage(
+          openPage: AboutPage(),
+          title: "about-app".tr(namedArgs: {"app": globalAppName}),
+          description: "Version " + (packageInfoGlobal?.version ?? ""),
+          icon: outlined ? Icons.info_outlined : Icons.info_outline_rounded,
+        ),
+      ],
+    );
+  }
+}
+
+class AppearancePage extends StatelessWidget {
+  const AppearancePage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return PageFramework(
+      title: "Appearance",
+      dragDownToDismiss: true,
+      horizontalPaddingConstrained: true,
+      listWidgets: [
+        ThemeSettingsDropdown(),
+        AccentColorSetting(),
+        if (getPlatform() != PlatformOS.isIOS) MaterialYouSetting(),
+        IncreaseTextContrastSetting(),
+      ],
+    );
+  }
+}
+
+class BackupPage extends StatelessWidget {
+  const BackupPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return PageFramework(
+      title: "Backup",
+      dragDownToDismiss: true,
+      horizontalPaddingConstrained: true,
+      listWidgets: [ExportDB(), ImportDB()],
     );
   }
 }
@@ -409,120 +273,90 @@ class SettingsPageFrameworkState extends State<SettingsPageFramework> {
   @override
   Widget build(BuildContext context) {
     return PageFramework(
-      title: "settings".tr(),
+      title: "More settings",
       dragDownToDismiss: true,
+      horizontalPaddingConstrained: true,
       listWidgets: [SettingsPageContent()],
     );
   }
 }
 
+// Kerb: everything that isn't on the first settings page, in groups.
 class SettingsPageContent extends StatelessWidget {
   const SettingsPageContent({super.key});
 
+  Widget page(String key, Widget openPage, String description) =>
+      SettingsContainerOpenPage(
+        openPage: openPage,
+        title: navBarIconsData[key]!.label.tr().capitalizeFirst,
+        description: description,
+        icon: navBarIconsData[key]!.iconData,
+        iconScale: navBarIconsData[key]!.iconScale,
+      );
+
   @override
   Widget build(BuildContext context) {
+    final bool outlined = appStateSettings["outlinedIcons"] == true;
     return Column(
       mainAxisAlignment: MainAxisAlignment.start,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SettingsHeader(title: "theme".tr()),
-        Builder(
-          builder: (context) {
-            late Color? selectedColor =
-                HexColor(appStateSettings["accentColor"]);
-
-            return SettingsContainer(
-              onTap: () {
-                openBottomSheet(
-                  context,
-                  useParentContextForTheme: false,
-                  PopupFramework(
-                    title: "select-color".tr(),
-                    child: Column(
-                      children: [
-                        getPlatform() == PlatformOS.isIOS
-                            ? Padding(
-                                padding: const EdgeInsetsDirectional.only(
-                                    bottom: 8.0),
-                                child: SettingsContainerSwitch(
-                                  title: "colorful-interface".tr(),
-                                  onSwitched: (value) {
-                                    updateSettings("materialYou", value,
-                                        updateGlobalState: true);
-                                  },
-                                  initialValue: appStateSettings["materialYou"],
-                                  icon: appStateSettings["outlinedIcons"]
-                                      ? Icons.brush_outlined
-                                      : Icons.brush_rounded,
-                                  enableBorderRadius: true,
-                                ),
-                              )
-                            : SizedBox.shrink(),
-                        SelectColor(
-                          selectableColorsList: selectableAccentColors(context),
-                          includeThemeColor: false,
-                          selectedColor: selectedColor,
-                          setSelectedColor: (color) {
-                            selectedColor = color;
-                            updateSettings("accentColor", toHexString(color),
-                                updateGlobalState: true);
-                            updateSettings("accentSystemColor", false,
-                                updateGlobalState: true);
-                            updateWidgetColorsAndText(context);
-                          },
-                          useSystemColorPrompt: true,
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
-              title: "accent-color".tr(),
-              description: "accent-color-description".tr(),
-              icon: appStateSettings["outlinedIcons"]
-                  ? Icons.color_lens_outlined
-                  : Icons.color_lens_rounded,
-            );
-          },
-        ),
-        getPlatform() == PlatformOS.isIOS
-            ? SizedBox.shrink()
-            : SettingsContainerSwitch(
-                title: "material-you".tr(),
-                description: "material-you-description".tr(),
-                onSwitched: (value) {
-                  updateSettings("materialYou", value, updateGlobalState: true);
-                },
-                initialValue: appStateSettings["materialYou"],
-                icon: appStateSettings["outlinedIcons"]
-                    ? Icons.brush_outlined
-                    : Icons.brush_rounded,
-              ),
-        ThemeSettingsDropdown(),
-
-        // EnterName(),
-        SettingsHeader(title: "preferences".tr()),
-
+        SettingsHeader(title: "Look at your spending"),
+        page("allSpending", WalletDetailsPage(wallet: null),
+            "Totals and charts for any dates"),
+        page("subscriptions", SubscriptionsPage(),
+            "Subscriptions you've added yourself"),
+        page("scheduled", UpcomingOverdueTransactions(overdueTransactions: null),
+            "Payments you've planned ahead"),
         SettingsContainerOpenPage(
-          openPage: EditHomePage(),
-          title: "edit-home-page".tr(),
-          icon: appStateSettings["outlinedIcons"]
-              ? Icons.home_outlined
-              : Icons.home_rounded,
+          openPage: ActivityPage(),
+          title: "Recent changes",
+          description: "What was added, edited or deleted",
+          icon: outlined ? Icons.ballot_outlined : Icons.ballot_rounded,
         ),
-
-        notificationsGlobalEnabled && getIsFullScreen(context) == false
-            ? SettingsContainerOpenPage(
-                openPage: NotificationsPage(),
-                title: "notifications".tr(),
-                icon: appStateSettings["outlinedIcons"]
-                    ? Icons.notifications_outlined
-                    : Icons.notifications_rounded,
-              )
-            : SizedBox.shrink(),
-
-        BiometricsSettingToggle(),
-
+        if (showLegacyTools) ...[
+          page("goals", ObjectivesListPage(backButton: true), ""),
+          page("loans", CreditDebtTransactions(isCredit: null), ""),
+        ],
+        SettingsHeader(title: "Change your lists"),
+        page("categoriesDetails", EditCategoriesPage(),
+            "Rename, add or reorder categories"),
+        page("accountDetails", EditWalletsPage(), "Bank, Monzo or cash"),
+        page(
+          "budgetDetails",
+          // If the budgets tab was swapped out, open the budgets themselves
+          appStateSettings["customNavBarShortcut1"] != "budgets" &&
+                  appStateSettings["customNavBarShortcut2"] != "budgets"
+              ? BudgetsListPage(enableBackButton: true)
+              : EditBudgetPage(),
+          "Extra budgets you've made yourself",
+        ),
+        page("titlesDetails", EditAssociatedTitlesPage(),
+            "Which category each shop name goes in"),
+        SettingsHeader(title: "Spreadsheets and tools"),
+        ExportCSV(),
+        ImportCSV(),
+        SettingsContainerOpenPage(
+          openPage: BillSplitter(),
+          title: "bill-splitter".tr(),
+          description: "Work out who owes what",
+          icon: outlined ? Icons.summarize_outlined : Icons.summarize_rounded,
+        ),
+        SettingsHeader(title: "How Kerb behaves"),
+        SettingsContainerOpenPage(
+          openPage: AddingPaymentsPage(),
+          title: "Adding payments",
+          description: "What Kerb asks when you tap +, and repeat payments",
+          icon: outlined ? Icons.add_circle_outline : Icons.add_circle_rounded,
+        ),
+        SettingsContainerOpenPage(
+          openPage: MoreOptionsPagePreferences(),
+          title: "Text, numbers and lists",
+          description: "Font, icons, number format, clock and first weekday",
+          icon: outlined
+              ? Icons.app_registration_outlined
+              : Icons.app_registration_rounded,
+        ),
         SettingsContainer(
           title: "language".tr(),
           icon: appStateSettings["outlinedIcons"]
@@ -545,80 +379,108 @@ class SettingsPageContent extends StatelessWidget {
             openLanguagePicker(context);
           },
         ),
-
-        SettingsContainerOpenPage(
-          openPage: MoreOptionsPagePreferences(),
-          title: "more-options".tr(),
-          description: "more-options-description".tr(),
-          icon: appStateSettings["outlinedIcons"]
-              ? Icons.app_registration_outlined
-              : Icons.app_registration_rounded,
-        ),
-
-        SettingsHeader(title: "Kerb"),
-        SettingsContainerOpenPage(
-          openPage: KerbHubPage(),
-          title: "Kerb: payday, caps, Monzo, Apple Pay",
-          icon: Icons.savings_rounded,
-        ),
-
-        SettingsHeader(title: "tools-and-extras".tr()),
-        // SettingsContainerOpenPage(
-        //   openPage: AutoTransactionsPage(),
-        //   title: "Auto Transactions",
-        //   icon: appStateSettings["outlinedIcons"] ? Icons.auto_fix_high_outlined : Icons.auto_fix_high_rounded,
-        // ),
-
-        showLegacyTools && appStateSettings["emailScanning"]
-            ? SettingsContainerOpenPage(
-                openPage: AutoTransactionsPageEmail(),
-                title: "auto-email-transactions".tr(),
-                icon: appStateSettings["outlinedIcons"]
-                    ? Icons.mark_email_unread_outlined
-                    : Icons.mark_email_unread_rounded,
-              )
-            : SizedBox.shrink(),
-
-        appStateSettings["notificationScanningDebug"] &&
-                getPlatform(ignoreEmulation: true) == PlatformOS.isAndroid
-            ? SettingsContainerOpenPage(
-                title: "Notification Transactions",
-                openPage: AutoTransactionsPageNotifications(),
-                icon: appStateSettings["outlinedIcons"]
-                    ? Icons.edit_notifications_outlined
-                    : Icons.edit_notifications_rounded,
-              )
-            : SizedBox.shrink(),
-
-        SettingsContainerOpenPage(
-          openPage: BillSplitter(),
-          title: "bill-splitter".tr(),
-          icon: appStateSettings["outlinedIcons"]
-              ? Icons.summarize_outlined
-              : Icons.summarize_rounded,
-        ),
-
-        SettingsContainerOpenPage(
-          openPage: ActivityPage(),
-          title: "transaction-activity-log".tr(),
-          icon: appStateSettings["outlinedIcons"]
-              ? Icons.ballot_outlined
-              : Icons.ballot_rounded,
-        ),
-
-        SettingsHeader(title: "import-and-export".tr()),
-
-        ExportCSV(),
-
-        ImportCSV(),
-
-        SettingsHeader(title: "backups".tr()),
-
-        ExportDB(),
-
-        ImportDB(),
-
       ],
+    );
+  }
+}
+
+class AddingPaymentsPage extends StatelessWidget {
+  const AddingPaymentsPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return PageFramework(
+      title: "Adding payments",
+      dragDownToDismiss: true,
+      horizontalPaddingConstrained: true,
+      listWidgets: [
+        TitlesSettings(),
+        NumberPadFormatSetting(),
+        AutoPayTransactionsSetting(),
+        MarkAsPaidOnDaySetting(),
+      ],
+    );
+  }
+}
+
+class AccentColorSetting extends StatelessWidget {
+  const AccentColorSetting({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    late Color? selectedColor =
+        HexColor(appStateSettings["accentColor"]);
+
+    return SettingsContainer(
+      onTap: () {
+        openBottomSheet(
+          context,
+          useParentContextForTheme: false,
+          PopupFramework(
+            title: "select-color".tr(),
+            child: Column(
+              children: [
+                getPlatform() == PlatformOS.isIOS
+                    ? Padding(
+                        padding: const EdgeInsetsDirectional.only(
+                            bottom: 8.0),
+                        child: SettingsContainerSwitch(
+                          title: "colorful-interface".tr(),
+                          onSwitched: (value) {
+                            updateSettings("materialYou", value,
+                                updateGlobalState: true);
+                          },
+                          initialValue: appStateSettings["materialYou"],
+                          icon: appStateSettings["outlinedIcons"]
+                              ? Icons.brush_outlined
+                              : Icons.brush_rounded,
+                          enableBorderRadius: true,
+                        ),
+                      )
+                    : SizedBox.shrink(),
+                SelectColor(
+                  selectableColorsList: selectableAccentColors(context),
+                  includeThemeColor: false,
+                  selectedColor: selectedColor,
+                  setSelectedColor: (color) {
+                    selectedColor = color;
+                    updateSettings("accentColor", toHexString(color),
+                        updateGlobalState: true);
+                    updateSettings("accentSystemColor", false,
+                        updateGlobalState: true);
+                    updateWidgetColorsAndText(context);
+                  },
+                  useSystemColorPrompt: true,
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+      title: "accent-color".tr(),
+      description: "accent-color-description".tr(),
+      icon: appStateSettings["outlinedIcons"]
+          ? Icons.color_lens_outlined
+          : Icons.color_lens_rounded,
+    );
+  }
+}
+
+class MaterialYouSetting extends StatelessWidget {
+  const MaterialYouSetting({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return SettingsContainerSwitch(
+      title: "material-you".tr(),
+      description: "material-you-description".tr(),
+      onSwitched: (value) {
+        updateSettings("materialYou", value, updateGlobalState: true);
+      },
+      initialValue: appStateSettings["materialYou"],
+      icon: appStateSettings["outlinedIcons"]
+          ? Icons.brush_outlined
+          : Icons.brush_rounded,
     );
   }
 }
@@ -683,7 +545,7 @@ class MoreOptionsPagePreferences extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return PageFramework(
-      title: "more".tr(),
+      title: "Text, numbers and lists",
       dragDownToDismiss: true,
       horizontalPaddingConstrained: true,
       listWidgets: [
@@ -693,24 +555,25 @@ class MoreOptionsPagePreferences extends StatelessWidget {
         FontPickerSetting(),
         AppAnimationSetting(),
         CountingNumberAnimationSetting(),
-        IncreaseTextContrastSetting(),
         SettingsHeader(title: "transactions".tr()),
-        TransactionsSettings(),
+        // Kerb: adding and repeating are on "Adding payments".
+        NetSpendingDayTotalSetting(),
+        ShowTransactionsMonthlySpendingSummarySettingToggle(),
+        ShowTransactionsBalanceTransferTabSettingToggle(),
         SettingsHeader(title: "accounts".tr()),
         WalletsSettings(),
         PrimaryCurrencySetting(),
         SettingsHeader(title: "budgets".tr()),
         BudgetSettings(),
-        SettingsHeader(title: "titles".tr()),
-        TitlesSettings(),
-        SettingsHeader(title: "widgets".tr()),
-        WidgetSettings(),
+        if (getPlatform(ignoreEmulation: true) == PlatformOS.isAndroid) ...[
+          SettingsHeader(title: "widgets".tr()),
+          WidgetSettings(),
+        ],
         SettingsHeader(title: "formatting".tr()),
         NumberFormattingSetting(),
         PercentagePrecisionSetting(),
         Time24HourFormatSetting(),
         FirstDayOfWeekSetting(updateHomePage: true),
-        NumberPadFormatSetting(),
       ],
     );
   }
@@ -827,8 +690,9 @@ class _BiometricsSettingToggleState extends State<BiometricsSettingToggle> {
       children: [
         authAvailable || isLocked
             ? SettingsContainerSwitch(
-                title: "biometric-lock".tr(),
-                description: "biometric-lock-description".tr(),
+                // Kerb: plain words.
+                title: "App lock",
+                description: "Ask for Face ID or your passcode to open Kerb",
                 onSwitched: (value) async {
                   AuthResult authResult =
                       await checkBiometrics(checkAlways: true);

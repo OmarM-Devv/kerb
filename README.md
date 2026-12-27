@@ -17,6 +17,7 @@ Kerb is a personal iPhone finance app for one person, built on top of Cashew. It
 - **Download:** the latest unsigned IPA is on the [Releases page](https://github.com/OmarM-Devv/kerb/releases/latest). Every push to `main` builds a new release ([direct download of the newest build](https://github.com/OmarM-Devv/kerb/releases/latest/download/Kerb-unsigned.ipa)).
 - **[docs/SIDELOAD.md](docs/SIDELOAD.md):** install the IPA on an iPhone from a Windows PC (Sideloadly or AltStore), plus the 7-day re-signing routine.
 - **[docs/MONZO-SETUP.md](docs/MONZO-SETUP.md):** connect Monzo (read-only).
+- **[docs/WIDGETS.md](docs/WIDGETS.md):** add the iPhone widgets.
 - **[docs/SHORTCUTS-SETUP.md](docs/SHORTCUTS-SETUP.md):** set up the Apple Pay "Transaction" automation using the "Log Apple Pay payment" action.
 
 ## Building

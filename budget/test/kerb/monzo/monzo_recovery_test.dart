@@ -272,6 +272,53 @@ void main() {
     expect(rig.fake.requestsTo('/transactions/tx_gone'), isEmpty);
   });
 
+  test('a pending payment Monzo no longer lists: he says if it was cancelled',
+      () async {
+    rig.fake
+      ..addTx(fakeTx('tx_a', now.subtract(const Duration(days: 10)), -900,
+          merchant: 'Fake A', settled: false))
+      ..addTx(fakeTx('tx_b', now.subtract(const Duration(days: 9)), -800,
+          merchant: 'Fake B', settled: false))
+      ..addTx(fakeTx('tx_new', now.subtract(const Duration(days: 1)), -100,
+          merchant: 'Fake New'));
+    await rig.sync.run();
+    rig.fake.transactions.removeWhere((t) => t['id'] != 'tx_new');
+    later();
+    await rig.sync.run();
+    final Map<String, SyncReview> ask = {
+      for (final SyncReview r in await SyncReview.load(rig.store)) r.id: r
+    };
+    expect(ask['tx_a']!.no, isNotNull);
+    await rig.sync.confirmMatch(ask['tx_a']!);
+    await rig.sync.splitMatch(ask['tx_b']!);
+    expect(await SyncReview.load(rig.store), isEmpty);
+    expect(
+        {for (final t in rig.ledger.transactions.values) t.name: t.pence},
+        {'Fake A': 0, 'Fake B': -800, 'Fake New': -100});
+  });
+
+  test('a question he has answered by changing the row goes away by itself',
+      () async {
+    for (final String id in ['tx_a', 'tx_b', 'tx_c']) {
+      rig.fake.addTx(fakeTx(id, now.subtract(const Duration(days: 1)), -10000,
+          merchant: 'Fake $id', settled: false));
+    }
+    await rig.sync.run();
+    final MonzoImportMap m = await map();
+    for (final String id in ['tx_a', 'tx_b', 'tx_c']) {
+      await rig.ledger.updateAmount(m.records[id]!.pk, -50);
+      rig.fake.txById(id)!['amount'] = -9000;
+    }
+    later();
+    await rig.sync.run();
+    expect(await SyncReview.load(rig.store), hasLength(3));
+    await rig.ledger.updateAmount(m.records['tx_a']!.pk, -90);
+    rig.ledger.deleteInApp(m.records['tx_b']!.pk);
+    await rig.service().refreshStatus();
+    expect((await SyncReview.load(rig.store)).single.id, 'tx_c');
+    expect(syncReviewsWaiting.value, 1);
+  });
+
   test('a pending payment that is later declined stops counting', () async {
     rig.fake.addTx(fakeTx('tx_p', now.subtract(const Duration(days: 1)), -2500,
         merchant: 'Fake Hotel', settled: false));

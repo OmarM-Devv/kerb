@@ -20,6 +20,7 @@ import 'package:budget/kerb/payday/last_balance.dart';
 import 'package:budget/kerb/payday/money.dart';
 import 'package:budget/kerb/payday/payday_math.dart';
 import 'package:budget/kerb/payday/payday_store.dart';
+import 'package:budget/kerb/savings/reserve.dart';
 import 'package:budget/kerb/theme/kerb_colors.dart';
 import 'package:flutter/material.dart';
 
@@ -33,9 +34,17 @@ class KerbHomeSummaryView extends StatefulWidget {
     this.onOpenCaps,
     this.clock,
     this.heldPence=0,
+    this.heldFor,
+    this.offerSetup = true,
   });
 
   final int heldPence;
+
+  /// The pay period [heldPence] was worked out for.
+  final DateRange? heldFor;
+
+  /// Ask for a payday here when there isn't one.
+  final bool offerSetup;
   final KerbStore? store;
   final KerbTxnSource txns;
   final KerbCategorySource categories;
@@ -51,9 +60,13 @@ class _KerbHomeSummaryViewState extends State<KerbHomeSummaryView> {
   bool _loaded = false;
   PaydaySettings? _payday;
   List<CategoryCap> _caps = const [];
-  List<KerbTxn> _txns = const [];
+
+  /// Null until first read. Without them the figure would be too high.
+  List<KerbTxn>? _txns;
   Map<String, String> _names = const {};
   LastBalance? _balance;
+  int _billsToday = 0, _carried = 0;
+  DateTime? _notesDay;
 
   DateRange? _range;
   DateTime? _rangeDay;
@@ -88,9 +101,15 @@ class _KerbHomeSummaryViewState extends State<KerbHomeSummaryView> {
     final List<CategoryCap> caps = await CapsStore(widget.store).loadCaps();
     final LastBalance? balance =
         await LastBalance.load(widget.store ?? KerbStore.instance, _now());
+    final DateTime day = _now();
+    final notes = await readBalanceNotes(
+        widget.store ?? KerbStore.instance, day, day);
     if (!mounted) return;
     setState(() {
       _balance = balance;
+      _billsToday = notes.billsToday;
+      _carried = notes.carried;
+      _notesDay = day;
       _payday = payday;
       _caps = caps;
       _loaded = true;
@@ -120,35 +139,56 @@ class _KerbHomeSummaryViewState extends State<KerbHomeSummaryView> {
     _midnight = Timer(untilMidnight, () {
       if (!mounted) return;
       setState(() {});
-      _subscribe();
+      _reload();
     });
   }
 
   @override
   Widget build(BuildContext context) {
-    if (!_loaded) return const SizedBox.shrink();
+    final List<KerbTxn>? txns = _txns;
+    if (!_loaded || txns == null) return const SafeToSpendWaiting();
     final DateTime now = _now();
     if (_rangeDay != null && !isSameDay(_rangeDay!, now)) {
       // The day changed while suspended: move the query on.
       scheduleMicrotask(() {
-        if (mounted) _subscribe();
+        if (mounted) _reload();
       });
     }
     final HomeSummaryData data = computeHomeSummary(
       payday: _payday,
       heldPence:widget.heldPence,
       balance: _balance,
+      // Yesterday's rent doesn't make room for today's spending.
+      billsToday:
+          _notesDay != null && isSameDay(_notesDay!, now) ? _billsToday : 0,
+      carried: _carried,
       caps: _caps,
-      txns: _txns,
+      txns: txns,
       categoryNames: _names,
       now: now,
     );
+    // The held amount is still the last period's until savings catches up.
+    final DateRange? period = data.budget?.period, heldFor = widget.heldFor;
+    if (period != null && heldFor != null && heldFor != period) {
+      return const SafeToSpendWaiting();
+    }
     return KerbHomeSummaryCard(
       data: data,
+      offerSetup: widget.offerSetup,
       onOpenPayday: widget.onOpenPayday,
       onOpenCaps: widget.onOpenCaps,
     );
   }
+}
+
+/// The card's shape while there's no figure yet: never a wrong one.
+class SafeToSpendWaiting extends StatelessWidget {
+  const SafeToSpendWaiting({super.key});
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+      label: 'Loading',
+      child: const KerbCard(child: SizedBox(height: 37)));
 }
 
 /// Stateless rendering of [HomeSummaryData].
@@ -156,10 +196,12 @@ class KerbHomeSummaryCard extends StatelessWidget {
   const KerbHomeSummaryCard({
     super.key,
     required this.data,
+    this.offerSetup = true,
     this.onOpenPayday,
     this.onOpenCaps,
   });
 
+  final bool offerSetup;
   final HomeSummaryData data;
   final VoidCallback? onOpenPayday;
   final VoidCallback? onOpenCaps;
@@ -168,13 +210,15 @@ class KerbHomeSummaryCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final KerbColors c = KerbColors.of(context);
     final SafeToSpend? budget = data.budget;
+    final bool top = budget != null || offerSetup;
+    if (!top && !data.hasCapAlerts) return const SizedBox.shrink();
     return KerbCard(
       color: budget?.isOverspent ?? false ? c.alertTint : null,
       padding: EdgeInsets.zero,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          MergeSemantics(
+          if (top) MergeSemantics(
             child: Semantics(
               button: true,
               child: InkWell(
@@ -194,8 +238,8 @@ class KerbHomeSummaryCard extends StatelessWidget {
               key: const ValueKey("kerbCapsPanel"),
               onTap: onOpenCaps,
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: _CapAlerts(data: data),
+                padding: EdgeInsets.fromLTRB(16, top ? 0 : 4, 16, 8),
+                child: _CapAlerts(data: data, line: top),
               ),
             ),
         ],
@@ -235,7 +279,8 @@ class _BudgetBody extends StatelessWidget {
   Widget build(BuildContext context) {
     final KerbColors c = KerbColors.of(context);
     final bool large = kerbLargeText(context);
-    final double leftToday = budget.leftForToday;
+    final bool overToday = budget.leftForToday < 0;
+    final double? tomorrow = budget.safeToSpendOn(addDays(budget.today, 1));
     final Color quiet = budget.isOverspent ? c.ink : c.ink2;
     final Widget words = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -289,13 +334,13 @@ class _BudgetBody extends StatelessWidget {
         ] else if (budget.spentToday > 0) ...[
           const SizedBox(height: 8),
           KerbText(
-              leftToday >= 0
-                  ? "Left for today: ${formatGbp(leftToday)}"
-                  : "Over today's allowance by ${formatGbp(-leftToday)}",
+              "Spent ${formatGbp(budget.spentToday)} of today's "
+              "${formatGbp(budget.dailyAllowanceAtStartOfToday)}"
+              "${overToday && tomorrow != null ? ". From tomorrow: ${formatGbp(tomorrow)} a day" : ""}",
               13,
               17,
-              bold: leftToday < 0,
-              color: leftToday >= 0 ? quiet : c.alertInk),
+              bold: overToday,
+              color: overToday ? c.alertInk : quiet),
         ],
       ],
     );
@@ -303,8 +348,9 @@ class _BudgetBody extends StatelessWidget {
 }
 
 class _CapAlerts extends StatelessWidget {
-  const _CapAlerts({required this.data});
+  const _CapAlerts({required this.data, required this.line});
   final HomeSummaryData data;
+  final bool line;
 
   @override
   Widget build(BuildContext context) {
@@ -333,7 +379,7 @@ class _CapAlerts extends StatelessWidget {
     }
 
     return Column(children: [
-      const KerbLine(),
+      if (line) const KerbLine(),
       const SizedBox(height: 4),
       for (final NamedCapStatus s in data.overCaps)
         row(

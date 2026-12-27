@@ -647,7 +647,7 @@ void main() {
       BillsBody(
           store: store,
           plan: plan,
-          missing: f.late,
+          expected: f.late,
           onStopped: (s) async => stopped.add(s.key)),
     ])))));
     await tester.pumpAndSettle();
@@ -672,5 +672,45 @@ void main() {
     await tester.pumpAndSettle();
     expect(stopped, ["fake energy"]);
     expect(find.text("Stopped"), findsNothing);
+  });
+
+  testWidgets("ticking off or stopping the wrong one can be undone",
+      (tester) async {
+    final InMemoryKerbStore store = InMemoryKerbStore();
+    await BillsStore(store).put(rent);
+    final BillPlan plan = BillPlan([rent], const [], period, now);
+    final SpottedBill gym = SpottedBill("fake gym", "Fake Gym", 3000, 12)
+      ..unpaid = 3000
+      ..expected = DateTime(2027, 2, 12);
+    final List<String> log = [];
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: SingleChildScrollView(
+                child: BillsBody(
+      store: store,
+      plan: plan,
+      expected: [gym],
+      onStopped: (s) async => log.add("stopped"),
+      onNotStopped: (s) async => log.add("back"),
+    )))));
+    await tester.pumpAndSettle();
+    expect(find.text("Expected about Fri 12 Feb, like last time"),
+        findsOneWidget);
+    await tester.tap(find.text("Mark paid"));
+    await tester.pumpAndSettle();
+    expect(find.text("Rent marked as paid"), findsOneWidget);
+    await tester.tap(find.text("Undo"));
+    await tester.pumpAndSettle();
+    expect((await BillsStore(store).load()).single.dismissed, isEmpty);
+    expect(find.text("Mark paid"), findsOneWidget);
+
+    await tester.tap(find.text("Stopped"));
+    await tester.pumpAndSettle();
+    expect(find.text("Fake Gym not held back any more"), findsOneWidget);
+    await tester.tap(find.text("Undo"));
+    await tester.pumpAndSettle();
+    expect(log, ["stopped", "back"]);
+    expect(find.text("Stopped"), findsOneWidget);
+    expect(find.text("Undo"), findsNothing);
   });
 }

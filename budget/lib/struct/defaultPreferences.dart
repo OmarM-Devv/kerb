@@ -113,7 +113,7 @@ Future<Map<String, dynamic>> getDefaultPreferences() async {
     "showCumulativeSpending": true,
     "removeZeroTransactionEntries": true,
     "ignorePastAmountSpent": false,
-    "askForTransactionTitle": true,
+    "askForTransactionTitle": false, // Kerb: + asks category, then amount.
     "askForTransactionNoteWithTitle": false,
     "automaticallyPayUpcoming": true,
     "automaticallyPayRepetitive": true,

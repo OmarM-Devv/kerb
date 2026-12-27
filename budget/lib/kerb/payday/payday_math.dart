@@ -467,7 +467,8 @@ class SafeToSpend {
   /// Spending so far this period less refunds (positive pounds).
   final double spent;
 
-  /// Spending today, included in [spent]. Negative when refunds that came
+  /// Spending today, included in [spent], without bills that left today: they
+  /// were never part of the daily allowance. Negative when refunds that came
   /// in today are more than today's spending.
   final double spentToday;
 
@@ -500,10 +501,26 @@ class SafeToSpend {
     return b != null && b < budgetPerDay;
   }
 
-  /// Safe to spend per day from now to payday, recomputed as he spends: the
-  /// budget, but never more than the money actually there.
-  double get safeToSpendToday =>
+  /// What's left spread evenly from now to payday: the budget, but never more
+  /// than the money actually there.
+  double get perDayToPayday =>
       limitedByBalance ? balancePerDay! : budgetPerDay;
+
+  /// What he can still spend today. Spending today comes off it in full, and
+  /// going over leaves 0 rather than a share of tomorrow's money. A refund
+  /// today is spread to payday, not all for today.
+  double get safeToSpendToday =>
+      math.max(0, math.min(perDayToPayday, leftForToday));
+
+  /// What [safeToSpendToday] starts at on a later [day] of this period if
+  /// nothing more is spent before it. Null from payday on: the
+  /// next period's bills and savings aren't worked out yet.
+  double? safeToSpendOn(DateTime day) {
+    final int days = daysBetween(day, period.end);
+    if (days <= 0 || days > daysLeft) return null;
+    final double? b = balance;
+    return _split(b == null ? _remaining : math.min(_remaining, _pence(b)), days);
+  }
 
   /// The daily allowance as it stood at the start of today.
   double get dailyAllowanceAtStartOfToday {
@@ -515,8 +532,11 @@ class SafeToSpend {
     return _perDay(atStart);
   }
 
+  double _perDay(int pence) => _split(pence, daysLeft);
+
   /// Rounds down to the penny, so "safe" never overstates.
-  double _perDay(int pence) => pence <= 0 ? 0 : pence ~/ daysLeft / 100;
+  static double _split(int pence, int days) =>
+      pence <= 0 ? 0 : pence ~/ days / 100;
 
   /// Today's allowance minus what was spent today (negative when over today).
   double get leftForToday =>
@@ -569,10 +589,18 @@ DateRange budgetPayPeriod(
   return scheduled;
 }
 
-/// Transactions to load so [budgetPayPeriod] can see early pay.
+/// How long before the pay period a purchase can be for money back on it to
+/// count as a refund.
+const int refundWindowDays = 35;
+
+/// Transactions to load so [budgetPayPeriod] can see early pay, and refunds
+/// can be matched to what they were for.
 DateRange budgetFetchRange(PaydaySettings s, DateTime now) {
   final DateRange scheduled = currentPayPeriod(s, now);
-  return DateRange(addDays(scheduled.start, -earlyPayWindowDays),
+  // Pay that lands early starts the period sooner, and its refunds look back
+  // from there.
+  return DateRange(
+      addDays(scheduled.start, -refundWindowDays - earlyPayWindowDays),
       nextPayday(s, scheduled.end));
 }
 
@@ -586,27 +614,43 @@ String _payee(KerbTxn t) {
 /// pay plus planned savings.
 SafeToSpend computeSafeToSpend(
     PaydaySettings settings, Iterable<KerbTxn> txns, DateTime now,
-    {int heldPence = 0, LastBalance? balance}) {
+    {int heldPence = 0, LastBalance? balance, int? billsToday, int? carried}) {
   final DateTime today = dateOnly(now);
   final DateRange period = budgetPayPeriod(settings, txns, today);
   // Early pay starts the period before its payday, so ask about the end.
   final PaydaySettings s = settings.payFor(addDays(period.end, -1));
   // Money back counts as a refund only up to what was spent at that payee, so
-  // a gift or an unrecognised salary never looks like less spending.
+  // a gift or an unrecognised salary never looks like less spending. The same
+  // purchases count however much history the caller loaded.
+  // In order, so money back never uses up a purchase made after it.
+  final DateRange window = DateRange(
+      addDays(period.start, -refundWindowDays), period.end);
+  final List<KerbTxn> ordered = [
+    for (final KerbTxn t in txns)
+      if (!t.isTransfer && window.contains(t.date)) t
+  ]..sort((a, b) {
+      final int days = daysBetween(b.date.toLocal(), a.date.toLocal());
+      return days != 0 ? days : a.pence.compareTo(b.pence);
+    });
   final Map<String, int> refundable = {};
-  for (final KerbTxn t in txns) {
-    if (t.isTransfer || t.pence >= 0) continue;
-    refundable.update(_payee(t), (n) => n - t.pence, ifAbsent: () => -t.pence);
+  final Map<KerbTxn, int> refunds = Map.identity();
+  for (final KerbTxn t in ordered) {
+    final String payee = _payee(t);
+    final int open = refundable[payee] ?? 0;
+    if (t.pence < 0) {
+      refundable[payee] = open - t.pence;
+    } else if (t.incomeCategory == false) {
+      final int refund = math.min(t.pence, open);
+      refunds[t] = refund;
+      refundable[payee] = open - refund;
+    }
   }
   int net = 0, netToday = 0, received = 0;
   for (final KerbTxn t in txns) {
     if (t.isTransfer || !period.contains(t.date)) continue;
     int spend = -t.pence;
     if (t.pence > 0) {
-      final int refund = t.incomeCategory == false
-          ? math.min(t.pence, refundable[_payee(t)] ?? 0)
-          : 0;
-      if (refund > 0) refundable.update(_payee(t), (n) => n - refund);
+      final int refund = refunds[t] ?? 0;
       received += t.pence - refund;
       spend = -refund;
     }
@@ -615,6 +659,8 @@ SafeToSpend computeSafeToSpend(
       netToday += spend;
     }
   }
+  // Bills that left today were held back until then.
+  netToday -= billsToday ?? balance?.billsToday ?? 0;
   final int spent = math.max(0, net);
   final int spentToday = spent - math.max(0, net - netToday);
   final double actualIncome = received / 100;
@@ -632,7 +678,7 @@ SafeToSpend computeSafeToSpend(
     expectedIncome: expected,
     actualIncome: actualIncome,
     income: income,
-    setAside: (aside - (balance?.carried ?? 0)) / 100,
+    setAside: (aside - (carried ?? balance?.carried ?? 0)) / 100,
     spent: spent / 100,
     spentToday: spentToday / 100,
     balance: balance == null

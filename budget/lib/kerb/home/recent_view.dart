@@ -1,5 +1,6 @@
 // Kerb: the latest payments on the home screen, by day. Plain widgets.
 
+import 'package:budget/kerb/glance/glance_math.dart' show isMoneyMoved;
 import 'package:budget/kerb/home/home_parts.dart';
 import 'package:budget/kerb/home/kerb_amount.dart';
 import 'package:budget/kerb/payday/dates.dart';
@@ -49,23 +50,39 @@ String dayName(DateTime day, DateTime now) => switch (daysBetween(day, now)) {
       _ => formatShortDate(day),
     };
 
+/// "Need", or "Likely need" while it's only Kerb's guess.
+String kindWord(Choice? kind, {required bool guessed}) => switch (kind) {
+      Choice.need => guessed ? 'Likely need' : 'Need',
+      Choice.want || Choice.waste => guessed ? 'Likely want' : 'Want',
+      null => 'Not sorted',
+    };
+
 class RecentCard extends StatelessWidget {
   const RecentCard(
       {super.key,
       required this.entries,
       required this.kindOf,
+      this.guessed,
       required this.now,
+      this.onTap,
       this.onSeeAll});
 
   final List<Entry> entries;
   final Choice? Function(Entry) kindOf;
+
+  /// Kerb sorted this one itself, so say so.
+  final bool Function(Entry)? guessed;
   final DateTime now;
+
+  /// Opens a payment, to sort or correct it.
+  final ValueChanged<Entry>? onTap;
   final VoidCallback? onSeeAll;
 
   @override
   Widget build(BuildContext context) {
     final KerbColors c = KerbColors.of(context);
     Widget row(Entry e, {required bool first}) {
+      final VoidCallback? open = onTap == null ? null : () => onTap!(e);
       if (e.pence > 0) {
         return KerbRow(
             name: e.name,
@@ -73,20 +90,21 @@ class RecentCard extends StatelessWidget {
             pence: e.pence,
             colors: (tint: c.incomeTint, ink: c.income),
             moneyIn: true,
-            first: first);
+            first: first,
+            onTap: open);
       }
       final Choice? kind = kindOf(e);
-      final String word = switch (kind) {
-        Choice.need => 'Need',
-        Choice.want || Choice.waste => 'Want',
-        null => 'Not sorted',
-      };
+      final String word = kindWord(kind, guessed: guessed?.call(e) ?? false);
       return KerbRow(
           name: e.name,
-          detail: '${e.category} · $word',
+          // A transfer isn't spending, so there's nothing to sort.
+          detail: kind == null && isMoneyMoved(e)
+              ? e.category
+              : '${e.category} · $word',
           pence: e.spent,
           colors: kindColors(c, kind),
-          first: first);
+          first: first,
+          onTap: open);
     }
 
     return KerbCard(

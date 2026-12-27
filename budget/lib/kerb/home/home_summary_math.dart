@@ -42,12 +42,14 @@ HomeSummaryData computeHomeSummary({
   required DateTime now,
   int heldPence=0,
   LastBalance? balance,
+  int? billsToday,
+  int? carried,
 }) {
   final PaydaySettings? configured =
       payday != null && payday.isConfigured ? payday : null;
   final SafeToSpend? budget =
       configured == null ? null : computeSafeToSpend(configured, txns, now,
-          heldPence: heldPence, balance: balance);
+          heldPence: heldPence, balance: balance, billsToday: billsToday, carried: carried);
   final List<NamedCapStatus> over = [];
   final List<NamedCapStatus> warning = [];
   for (final CapStatus s

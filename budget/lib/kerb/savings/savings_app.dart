@@ -14,6 +14,7 @@ import 'package:budget/kerb/payday/db_sources.dart';
 import 'package:budget/kerb/payday/last_balance.dart';
 import 'package:budget/kerb/payday/money.dart';
 import 'package:budget/kerb/payday/payday_math.dart';
+import 'package:budget/kerb/payday/payday_service.dart';
 import 'package:budget/kerb/payday/payday_store.dart';
 import 'package:budget/kerb/review/data.dart';
 import 'package:budget/kerb/review/review.dart';
@@ -31,6 +32,13 @@ class SavingsMonitor extends ChangeNotifier {
   /// Commitments due this pay period; null until payday is set up.
   BillPlan? bills;
   Shortfall? shortfall;
+
+  /// Today's figures, from the same moment as [forecast] and [bills]. Null
+  /// until payday is set up.
+  SafeToSpend? safe;
+
+  /// How much of this period's planned savings has left the account, in pence.
+  int moved = 0;
   Targets targets = const Targets();
   FundSettings? _fund;
   Pace _pace = const Pace(0, 0);
@@ -44,6 +52,9 @@ class SavingsMonitor extends ChangeNotifier {
   int _generation = 0;
   bool _listening = false;
   KerbStore get store => KerbStore.instance;
+
+  @visibleForTesting
+  DateTime Function() clock = DateTime.now;
 
   /// Null until he sets a target.
   FundProgress? get fund => _fund == null
@@ -130,7 +141,8 @@ class SavingsMonitor extends ChangeNotifier {
       final balance = await LastBalance.load(store, now);
       if (balance != null) {
         short = plan.shortfall(balance.availablePence(txns) -
-            (settings.setAside * 100).round());
+                (settings.setAside * 100).round(),
+            spotted: next.spotted);
       }
     }
     _fund = await FundSettings.load(store);
@@ -140,7 +152,6 @@ class SavingsMonitor extends ChangeNotifier {
     targets = config;
     forecast = next;
     loaded = true;
-    notifyListeners();
     final before = await readBalanceNotes(store, now, now);
     await store.setJson(
         reserveKey,
@@ -149,11 +160,19 @@ class SavingsMonitor extends ChangeNotifier {
             : reserveJson(next.period,
                 held: next.extraHeld,
                 savings: next.current.savings,
-                carried: plan!.carriedPence));
+                carried: next.carried,
+                billsToday: next.paidToday,
+                day: now));
+    final notes = await readBalanceNotes(store, now, now);
+    // Read before this began, so a move noted by the sync in between only
+    // shows against what was known last time.
+    final bool movedOn = notes.saved != moved;
+    moved = notes.saved;
+    safe = await loadSafeToSpend(
+        store: store, txns: const DbKerbSources(), now: now);
+    notifyListeners();
     // The home card reads these along with the balance.
-    if (await readBalanceNotes(store, now, now) != before) {
-      kerbBudgetSettingsChanged.value++;
-    }
+    if (notes != before || movedOn) kerbBudgetSettingsChanged.value++;
     if (kIsWeb) return;
     try {
       await _reminders(next, now);
@@ -169,12 +188,20 @@ class SavingsMonitor extends ChangeNotifier {
 
   static const _expectedKey = 'bills.expected', _stoppedKey = 'bills.stopped';
 
-  /// He no longer pays this: stop holding money back for it.
-  Future<void> stopExpecting(SpottedBill s) async {
-    await store.setJson(_stoppedKey, {
-      ...?await store.getJson(_stoppedKey),
-      s.key: isoDate(DateTime.now())
-    });
+  /// He no longer pays this: stop holding money back for it. [undo] when that
+  /// was a slip.
+  Future<void> stopExpecting(SpottedBill s, {bool undo = false}) async {
+    final stopped = await store.getJson(_stoppedKey) ?? {};
+    undo
+        ? stopped.remove(s.key)
+        : stopped[s.key] = isoDate(clock());
+    await store.setJson(_stoppedKey, stopped);
+    if (undo && s.regular) {
+      final keys = (await store.getJson(_expectedKey))?['keys'];
+      await store.setJson(_expectedKey, {
+        'keys': [if (keys is List) ...keys, s.key]
+      });
+    }
     kerbBudgetSettingsChanged.value++;
   }
 

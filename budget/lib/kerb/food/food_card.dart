@@ -1,4 +1,5 @@
 import 'package:budget/kerb/caps/caps_math.dart';
+import 'package:budget/kerb/caps/notifications_off.dart';
 import 'package:budget/kerb/food/food.dart';
 import 'package:budget/kerb/food/food_app.dart';
 import 'package:budget/kerb/home/home_parts.dart';
@@ -10,7 +11,7 @@ import 'package:flutter/material.dart';
 
 String _money(int pence) => formatGbpCompact(pence / 100);
 
-/// The home screen's row: this week's food out. The rest is on [FoodPage].
+/// The home screen's row: this week's eating out. The rest is on [FoodPage].
 class FoodRow extends StatelessWidget {
   const FoodRow({super.key, required this.food, this.first = false, this.onTap});
   final FoodWeek food;
@@ -22,7 +23,7 @@ class FoodRow extends StatelessWidget {
     final int over = food.spent - food.limit;
     final String resets = 'Resets ${weekdays[food.day - 1]}';
     return KerbPlanRow(
-        title: 'Food out this week',
+        title: 'Eating out this week',
         detail: over > 0 ? '${_money(over)} over · $resets' : resets,
         value: '${_money(food.spent)} of ${_money(food.limit)}',
         alert: over > 0,
@@ -36,8 +37,10 @@ class FoodPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-      appBar: AppBar(title: const Text('Food out this week')),
-      body: const SafeArea(child: SingleChildScrollView(child: FoodCard())));
+      appBar: AppBar(title: const Text('Eating out this week')),
+      body: const SafeArea(
+          child: SingleChildScrollView(
+              child: Column(children: [NotificationsOffNote(), FoodCard()]))));
 }
 
 class FoodCard extends StatelessWidget {
@@ -62,7 +65,7 @@ class FoodCard extends StatelessWidget {
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Food out this week',
+                      Text('Eating out this week',
                           style: theme.textTheme.titleMedium),
                       Text('${_money(food.spent)} of ${_money(food.limit)}',
                           style: theme.textTheme.headlineMedium),
@@ -85,13 +88,13 @@ class FoodCard extends StatelessWidget {
                           style: theme.textTheme.bodySmall),
                       const Divider(),
                       Text(
-                          'Meal prep ${_money(prep.pence)} vs food out ${_money(food.spent)}'),
+                          'Meal prep ${_money(prep.pence)} vs eating out ${_money(food.spent)}'),
                       if (prep.meals > 0)
                         Text(
                             '${_money(prep.perMeal)} per meal · ${prep.meals} meals'),
                       if (food.visits > 0)
                         Text(
-                            '${_money((food.spent / food.visits).round())} per food-out visit'),
+                            '${_money((food.spent / food.visits).round())} per visit'),
                       Wrap(spacing: 4, children: [
                         FilledButton.tonal(
                             onPressed: () async {

@@ -12,6 +12,7 @@ class BillsCard extends StatelessWidget {
       {super.key,
       required this.plan,
       this.shortfall,
+      this.spotted = const [],
       this.missing = 0,
       this.onTap});
 
@@ -19,7 +20,11 @@ class BillsCard extends StatelessWidget {
   final BillPlan? plan;
   final Shortfall? shortfall;
 
-  /// Monthly payments Kerb expected itself and hasn't seen.
+  /// Payments Kerb expects from past ones. They are held back like the listed
+  /// bills, so they are shown with them.
+  final List<BillDue> spotted;
+
+  /// How many of [spotted] should have left by now.
   final int missing;
   final VoidCallback? onTap;
 
@@ -30,10 +35,13 @@ class BillsCard extends StatelessWidget {
     final TextTheme text = Theme.of(context).textTheme;
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final BillPlan? p = plan;
+    final List<BillDue> unpaid = [...?p?.unpaid, if (p != null) ...spotted]
+      ..sort((a, b) => a.due.compareTo(b.due));
     // Unpaid first: they are what matters. Then the latest paid ones.
-    final List<BillDue> rows = p == null
-        ? const []
-        : [...p.unpaid, ...p.dues.where((d) => d.settled).toList().reversed];
+    final List<BillDue> rows = [
+      ...unpaid,
+      ...?p?.dues.where((d) => d.settled).toList().reversed
+    ];
     final Shortfall? short = shortfall;
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
@@ -73,10 +81,10 @@ class BillsCard extends StatelessWidget {
                 const Text("Add rent and other fixed payments so safe to "
                     "spend leaves money for them.")
               else ...[
-                Text(p.unpaid.isEmpty
+                Text(unpaid.isEmpty
                     ? "Nothing left to pay before "
                         "${formatShortDate(p.payday)}"
-                    : "${_money(p.unpaidPence)} still to leave before "
+                    : "${_money(unpaid.fold(0, (n, d) => n + d.pence))} still to leave before "
                         "${formatShortDate(p.payday)}"),
               ],
               if (p != null && p.toCheck.length + missing > 0) ...[
