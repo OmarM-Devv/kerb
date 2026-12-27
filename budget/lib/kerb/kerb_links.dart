@@ -81,11 +81,15 @@ bool _repeated(Uri uri) {
       now.difference(last.$2).abs() < const Duration(seconds: 1);
 }
 
+@visibleForTesting
+bool Function() kerbScreensReady =
+    () => pageNavigationFrameworkKey.currentState?.mounted == true;
+
 /// False if he hasn't finished setting up, or leaves Kerb locked.
 Future<bool> _screensReady() async {
   for (int i = 0; i < 600; i++) {
     if (appStateSettings["hasOnboarded"] != true) return false;
-    if (pageNavigationFrameworkKey.currentState?.mounted == true) return true;
+    if (kerbScreensReady()) return true;
     await Future.delayed(const Duration(milliseconds: 100));
   }
   return false;
@@ -117,6 +121,8 @@ Future<void> _open(String route, Uri uri) async {
         navigatorKey.currentContext,
         AddTransactionPage(
           routesToPopAfterDelete: RoutesToPopAfterDelete.None,
+          // With a category, straight to the amount.
+          askAmountOnly: usable,
           selectedAmount: pence == null ? null : -pence / 100,
           selectedCategory: usable ? main ?? picked : null,
           selectedSubCategory: main == null ? null : picked,

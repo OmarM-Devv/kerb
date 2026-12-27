@@ -252,34 +252,6 @@ Future processAddTransactionRouteFromParams(
   });
 }
 
-/// Kerb: opens "add a purchase", for widgets, Shortcuts and kerb://add links:
-///
-///   kerb://add
-///   kerb://add?categoryPk=1            (or category=Groceries, by name)
-///   kerb://add?categoryPk=1&amount=3.50&title=Coffee
-///
-/// With a category it goes straight to the amount. Nothing is saved until he
-/// taps Add, so a link from anywhere is safe to follow.
-Future<void> openAddPurchase(BuildContext context,
-    [Map<String, String> params = const {}]) async {
-  final MainAndSubcategory category = await getMainAndSubcategoryFromParams({
-    for (final MapEntry<String, String> e in params.entries)
-      if (e.value.trim().isNotEmpty) e.key: e.value
-  });
-  final double amount = getAmountFromParams(params).abs();
-  await pushRoute(
-    context,
-    AddTransactionPage(
-      routesToPopAfterDelete: RoutesToPopAfterDelete.None,
-      askAmountOnly: category.main != null,
-      selectedCategory: category.main,
-      selectedSubCategory: category.sub,
-      selectedAmount: amount == 0 ? null : -amount,
-      selectedTitle: params["title"],
-    ),
-  );
-}
-
 Future processMessageToParse(
     BuildContext context, Map<String, String?> params) async {
   String messageString = params["messageToParse"].toString();
@@ -319,11 +291,6 @@ Future executeAppLink(BuildContext? context, Uri uri,
     ));
     return;
   }
-  if (uri.scheme == "kerb" && uri.host == "add") {
-    if (context != null) await openAddPurchase(context, params);
-    return;
-  }
-
   String endPoint = getApiEndpoint(uri);
 
   // Note these URIs must be unique from the launch from widget URIs!

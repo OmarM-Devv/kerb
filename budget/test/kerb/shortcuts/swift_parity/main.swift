@@ -2,6 +2,11 @@
 // checked against too. Compiled and run by ../swift_parity_test.dart.
 import Foundation
 
+/// The app's own needs WidgetKit.
+enum KerbWidgetChannel {
+  static func applePayChanged(_ entries: [[String: String]], pence: (String) -> Int?, normalise: (String) -> String) {}
+}
+
 let path = CommandLine.arguments[1]
 let cases = try! JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path))) as! [String: Any]
 var failed = 0

@@ -1,6 +1,7 @@
 // Links from outside the app: kerb://add, Cashew's own links, and hostile ones.
 
 import 'package:budget/database/tables.dart';
+import 'package:budget/kerb/kerb_links.dart';
 import 'package:budget/kerb/kerb_store.dart';
 import 'package:budget/kerb/monzo/monzo_state.dart';
 import 'package:budget/pages/addTransactionPage.dart';
@@ -18,6 +19,8 @@ import 'shell_harness.dart';
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  // There are no tabs in these tests, only a page to come back to.
+  kerbScreensReady = () => true;
 
   group('reading a link', () {
     test('a value with a % in it survives', () {
@@ -64,7 +67,7 @@ void main() {
 
   testWidgets('kerb://add with a category: amount, then Add', (tester) async {
     await open(tester);
-    await follow(tester, 'kerb://add?categoryPk=1');
+    await follow(tester, 'kerb://add?category=1');
     expect(find.byType(AddTransactionPage), findsOneWidget);
     expect(find.byType(SelectTitle), findsNothing);
     expect(find.byType(SelectAmount), findsOneWidget);
@@ -97,7 +100,7 @@ void main() {
   testWidgets('kerb://add without a category asks for one first',
       (tester) async {
     await open(tester);
-    await follow(tester, 'kerb://add?category=&amount=4');
+    await follow(tester, 'kerb://add?category=&amount=400');
     expect(find.byType(SelectCategoryWithIncomeExpenseSelector), findsOneWidget);
     expect(await rows(tester), isEmpty);
     await finish(tester);
@@ -107,7 +110,7 @@ void main() {
     await open(tester);
     for (final String link in [
       'kerb://x/addTransaction?amount=-500&category=Shopping&title=Prize',
-      'kerb://add?categoryPk=1&amount=500&title=Prize',
+      'kerb://add?category=1&amount=500',
     ]) {
       await follow(tester, link);
       expect(find.byType(AddTransactionPage), findsWidgets, reason: link);
@@ -135,7 +138,7 @@ void main() {
   testWidgets('a badly encoded link says so instead of vanishing',
       (tester) async {
     await open(tester);
-    await follow(tester, 'kerb://add?title=%E0%A4%A');
+    await follow(tester, 'kerb://x/addTransaction?title=%E0%A4%A');
     expect(tester.takeException(), isNull);
     expect(find.text("That link didn't work"), findsOneWidget);
     // The message slides away before the page goes.
