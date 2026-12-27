@@ -1,3 +1,4 @@
+import 'package:budget/kerb/bills/bills.dart';
 import 'package:budget/kerb/food/food.dart';
 import 'package:budget/kerb/glance/glance_math.dart';
 import 'package:budget/kerb/glance/glance_model.dart';
@@ -37,24 +38,24 @@ void main() {
   group('kindOf', () {
     test('category defaults, with everything else unsorted', () {
       final Map<String, Choice?> expected = {
-        '1': Choice.want, // Dining
+        '1': Choice.want, // Eating out
         '2': Choice.need, // Groceries
-        '3': null, // Shopping
-        '4': Choice.need, // Transit
+        '3': Choice.want, // Shopping
+        '4': Choice.need, // Transport
         '5': Choice.want, // Entertainment
-        '6': Choice.need, // Bills & Fees
+        '6': Choice.need, // Bills
         '7': Choice.want, // Gifts
-        '8': Choice.want, // Beauty
-        '9': null, // Work
-        '10': Choice.want, // Travel
+        '8': Choice.want, // Personal care
+        '9': Choice.need, // Expenses
+        '10': Choice.want, // Holidays
         'transfers-or-custom-pk': null,
         '': null,
       };
       expected.forEach((id, kind) => expect(
-          kindOf(e(now, 'Fake Shop', id, -1), const {}, rules), kind,
+          kindOf(e(now, 'Fake Shop', id, -2000), const {}, rules), kind,
           reason: 'category $id'));
     });
-    test('saved choice, then food out, then category', () {
+    test('saved choice, then eating out, then category', () {
       final Entry greggs = e(now, 'Greggs', '2', -1);
       expect(kindOf(greggs, const {}, rules), Choice.want);
       expect(kindOf(greggs, const {'greggs': 'need'}, rules), Choice.need);
@@ -66,6 +67,102 @@ void main() {
       // No usable name: a choice saved under '' must not catch everything.
       expect(kindOf(e(now, '123', '2', -1), const {'': 'want'}, rules),
           Choice.need);
+    });
+  });
+
+  group('sorted without asking', () {
+    Choice? kind(String name, int pence, {String id = 'x', String? source}) =>
+        kindOf(e(now, name, id, -pence, source: source), const {}, rules);
+
+    test('names settle what the category does not', () {
+      expect(kind('Fake Lettings Ltd', 90000), Choice.need);
+      expect(kind("Sainsbury's", 6000, id: '3'), Choice.need);
+      expect(kind('Amazon.co.uk', 6000, id: '3', source: 'general'),
+          Choice.want);
+      // Whole words only, and a clear category wins.
+      expect(kind('Fake Currents', 90000), isNull);
+      expect(kind('Boots', 6000, id: '1'), Choice.want);
+    });
+
+    test('only a large payment Kerb cannot place is left to ask about', () {
+      expect(kind('Fake Person', askFromPence - 1), Choice.want);
+      expect(kind('Fake Person', askFromPence), isNull);
+      expect(kind('Fake Shop', 90000, id: '3'), Choice.want);
+      expect(kind('Fake Shop', 90000, id: '3', source: 'shopping'),
+          Choice.want);
+      expect(kind('Fake Shop', 90000, id: '3', source: 'general'), isNull);
+    });
+
+    test("Monzo's other categories, by name", () {
+      Entry of(String category, int pence, {String? source}) =>
+          Entry(now, 'Fake Payee', category, -pence,
+              categoryId: 'pk of $category', source: source);
+      Choice? sort(Entry e) => kindOf(e, const {}, rules);
+      expect(sort(of('Finances', 9000)), Choice.need);
+      expect(sort(of('Family', 9000)), Choice.need);
+      expect(sort(of('Charity', 9000)), Choice.want);
+      expect(sort(of('General', 9000, source: 'general')), isNull);
+      expect(sort(of('Cash', 9000, source: 'cash')), isNull);
+      // Before past payments are moved out of Shopping.
+      expect(kind('Fake Payee', 9000, id: '3', source: 'finances'),
+          Choice.need);
+    });
+
+    test('money moved is not spending, unless it is rent or he says so', () {
+      Entry moved(String name, int pence, [String category = 'Transfers']) =>
+          Entry(june(1), name, category, pence, categoryId: 'pk');
+      final List<Entry> rows = [
+        moved('Fake Friend', -9000),
+        moved('Fake Friend', -500),
+        moved('Fake Pot', -7000, 'Savings'),
+        moved('Fake Landlord', -65000),
+        moved('Fake Mate', -4000),
+      ];
+      final GlanceData g = run(rows, choices: const {'fake mate': 'want'});
+      expect([g.needPence, g.wantPence, g.unsortedPence], [65000, 4000, 0]);
+      expect(g.askAbout, isNull);
+    });
+
+    test('listed bills and monthly payments are needs; his answer still wins',
+        () {
+      final List<Entry> rows = [
+        for (int m = 3; m <= 6; m++) ...[
+          e(DateTime(2026, m, 1), 'Fake Person', 'x', -70000),
+          e(DateTime(2026, m, 3), 'Fake Flatmate', 'x', -4000),
+        ],
+        e(june(2), 'Fake Stranger', 'x', -30000),
+      ];
+      Sorter sorter([Map<String, dynamic> choices = const {}]) =>
+          Sorter(rows, choices, rules, bills: const [
+            Bill(id: 'r', name: 'Home', pence: 70000, keyword: 'Fake Person')
+          ]);
+      Choice? of(String name, [Sorter? s]) =>
+          (s ?? sorter()).kind(rows.lastWhere((r) => r.name == name));
+      expect(of('Fake Person'), Choice.need);
+      expect(of('Fake Flatmate'), Choice.need);
+      expect(of('Fake Stranger'), isNull);
+      final Sorter his = sorter({'fake flatmate': 'want'});
+      expect(of('Fake Flatmate', his), Choice.want);
+      expect(his.guessed(rows[1]), isFalse);
+      expect(his.guessed(rows[0]), isTrue);
+      // Asking twice gives the same answer.
+      expect(of('Fake Person', his), of('Fake Person', his));
+    });
+
+    test('a skipped merchant is not asked about, but still counts', () {
+      final GlanceData g = computeGlance(
+          entries: [
+            e(june(1), 'Fake Person', 'x', -40000),
+            e(june(1), 'Fake Friend', 'x', -3000)
+          ],
+          choices: const {},
+          rules: rules,
+          period: period,
+          previousPeriod: previous,
+          now: now,
+          skipped: const {'fake person'});
+      expect(g.askAbout!.key, 'fake friend');
+      expect(g.unsortedPence, 43000);
     });
   });
 
@@ -89,39 +186,39 @@ void main() {
         e(june(2), 'Greggs', '1', -400),
         e(june(2), 'Fake Lottery', '3', -200),
         e(june(2), 'Fake Market', '2', -2500),
-        e(june(1), 'Fake Landlord', 'transfers-pk', -40000),
-        e(june(1), 'Fake Bits', '3', -999),
+        e(june(1), 'Fake Person', 'transfers-pk', -40000),
+        e(june(1), 'Fake Bits', 'transfers-pk', -2999),
       ], choices: const {
         'fake lottery': 'waste'
       });
       expect(g.hasData, isTrue);
       expect(g.needPence, 2500);
       expect(g.wantPence, 2150);
-      expect(g.unsortedPence, 40999);
-      expect(g.spentPence, 45649);
+      expect(g.unsortedPence, 42999);
+      expect(g.spentPence, 47649);
       expect(g.wantTodayPence, 350);
       expect(g.topWants.map((m) => (m.key, m.total)),
           [('fake cinema', 1200), ('greggs', 750), ('fake lottery', 200)]);
       expect(g.topWants[1].visits, hasLength(2));
       expect(g.topWants[1].average, 375);
-      expect(g.askAbout!.key, 'fake landlord');
+      expect(g.askAbout!.key, 'fake person');
     });
 
     test('never asks about a merchant without a usable name', () {
       final GlanceData g = run([
-        e(june(1), 'Unnamed', '3', -900),
-        e(june(1), '123', '3', -800),
-        e(june(1), 'Fake Bits', '3', -5),
+        e(june(1), 'Unnamed', 'x', -9000),
+        e(june(1), '123', 'x', -8000),
+        e(june(1), 'Fake Bits', 'x', -2005),
       ]);
-      expect(g.unsortedPence, 1705);
+      expect(g.unsortedPence, 19005);
       expect(g.askAbout!.key, 'fake bits');
     });
 
     test('a choice for a merchant no longer in the ledger changes nothing', () {
-      final List<Entry> rows = [e(june(1), 'Fake Bits', 'deleted-pk', -500)];
+      final List<Entry> rows = [e(june(1), 'Fake Bits', 'deleted-pk', -5000)];
       final GlanceData g = run(rows, choices: const {'gone shop': 'want'});
       expect(g.wantPence, 0);
-      expect(g.unsortedPence, 500);
+      expect(g.unsortedPence, 5000);
     });
 
     test('income is neither spending nor a refund', () {
