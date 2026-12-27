@@ -66,6 +66,6 @@ const List<String> setupNotes = [
   "This logs taps with your iPhone or Apple Watch. Monzo sync adds online and "
       "physical card payments.",
   "You don't need to open Kerb when you pay. A message shows what's left of "
-      "your food-out week, and the payment is in Kerb next time you open it.",
+      "your eating-out week, and the payment is in Kerb next time you open it.",
   "A payment Monzo also reports is only counted once.",
 ];

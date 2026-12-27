@@ -1,7 +1,7 @@
 import 'package:budget/database/tables.dart';
 import 'package:budget/functions.dart';
 import 'package:budget/kerb/caps/caps_page.dart'; // Kerb: limit alerts.
-import 'package:budget/kerb/food/food_card.dart'; // Kerb: food-out alerts.
+import 'package:budget/kerb/food/food_card.dart'; // Kerb: eating-out alerts.
 import 'package:budget/kerb/savings/savings_page.dart'; // Kerb: payday details.
 import 'package:budget/pages/addTransactionPage.dart';
 import 'package:budget/pages/upcomingOverdueTransactionsPage.dart';

@@ -50,7 +50,7 @@ void main() {
     expect(f.baseline, 25000);
     expect(f.kept, 24055);
     expect(f.snapshot().keys,
-        unorderedEquals(['start', 'day', 'cap', 'spent', 'brands', 'names']));
+        unorderedEquals(['start', 'day', 'cap', 'spent', 'brands', 'names', 'not']));
     expect(f.snapshot()['names'], containsAll(['fake shop', 'fake cafe']));
     expect(YearReview(rows, now, isFood: rules.matches).foodTotal, 945);
   });
@@ -70,11 +70,47 @@ void main() {
       expect(FoodRules({}).matches(Entry(now, name, 'Other', -1)), isFalse,
           reason: name);
     }
-    // A bank transfer to a person is never food out.
-    expect(
-        FoodRules({}).matches(
-            Entry(now, 'Leon', 'Transfers', -1, source: 'transfers')),
-        isFalse);
+  });
+  test("follows Monzo's Eating out, and his own changes", () {
+    final rules = FoodRules({'tagged shop'}, eatingOut: {'fake kebabs'},
+        notEatingOut: {'subway'});
+    bool counts(String name, String? monzo, String pk) => rules
+        .matches(Entry(now, name, 'x', -1, source: monzo, categoryId: pk));
+
+    // Monzo has a category: the name doesn't matter.
+    expect(counts('Fake Shop', 'eating_out', '1'), isTrue);
+    expect(counts('Greggs', 'groceries', '2'), isFalse);
+    expect(counts('Fake Kebabs', 'general', '3'), isFalse);
+    expect(counts('Leon', 'transfers', 'own'), isFalse);
+    expect(counts('Costa', 'category_0000fake', 'custom'), isFalse);
+    // He moved the payment, either way, or tagged the merchant.
+    expect(counts('Fake Shop', 'entertainment', '1'), isTrue);
+    expect(counts('Fake Shop', 'eating_out', '2'), isFalse);
+    expect(counts('Tagged Shop', 'groceries', '2'), isTrue);
+    // A tap that Kerb put in Shopping before Monzo said what it was.
+    expect(counts('Fake Shop', 'eating_out', '3'), isTrue);
+
+    // No Monzo category yet: what's known about the merchant decides,
+    // unless he filed it himself.
+    expect(counts('Greggs', null, '3'), isTrue);
+    expect(counts('Fake Kebabs', null, '3'), isTrue);
+    expect(counts('Subway', null, '3'), isFalse);
+    expect(counts('Fake Shop', null, '1'), isTrue);
+    expect(counts('Greggs', null, '2'), isFalse);
+    expect(counts('Fake Shop', null, '3'), isFalse);
+  });
+  test("the week's total is Monzo's total", () {
+    Entry e(String name, String source, String pk, int pence) =>
+        Entry(DateTime(2026, 3, 29, 9), name, 'x', -pence,
+            source: source, categoryId: pk);
+    final f = week([
+      e('Greggs', 'eating_out', '1', 300),
+      e('Fake Diner', 'eating_out', '1', 900),
+      e('Subway', 'transport', '4', 250),
+      e('Starbucks', 'gifts', '7', 2000),
+    ]);
+    expect((f.spent, f.visits), (1200, 2));
+    expect(f.snapshot()['not'], ['subway', 'starbucks']);
   });
   test('refunds come off the order they were for', () {
     Entry e(int day, int pence, [String name = 'Deliveroo']) =>
@@ -100,7 +136,7 @@ void main() {
     final f = week([
       e(29, 800, 'Fake Kebabs'),
       e(20, 700, 'Fake Kebabs', 'eating_out'),
-      // Usually groceries: one meal deal doesn't make it food out.
+      // Usually groceries: one meal deal doesn't make it eating out.
       e(29, 4000, 'Fake Market'),
       e(22, 300, 'Fake Market', 'eating_out'),
       e(16, 4000, 'Fake Market', 'groceries'),
@@ -148,7 +184,7 @@ void main() {
       await alerts.checkFood(week([lunch(29, n)]).status);
     }
     expect(
-        notifier.titles, ['Food out: 80% of cap used', 'Food out cap reached']);
+        notifier.titles, ['Eating out: 80% of cap used', 'Eating out cap reached']);
     await CapAlertService(
             store: InMemoryKerbStore(),
             txns: data,

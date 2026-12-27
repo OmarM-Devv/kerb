@@ -1,6 +1,6 @@
 # Apple Pay auto-log with Shortcuts
 
-Kerb can log every Apple Pay payment the moment you tap, using an automation in Apple's Shortcuts app. The spend counts against your caps and your "safe to spend today" without waiting for Monzo sync, and at a takeaway a message shows what's left of your food-out week.
+Kerb can log every Apple Pay payment the moment you tap, using an automation in Apple's Shortcuts app. The spend counts against your caps and your "safe to spend today" without waiting for Monzo sync, and at a takeaway a message shows what's left of your eating-out week.
 
 The same steps are in the app under **Settings > Kerb > Apple Pay auto-log**, which shows the ones for your iOS version, opens Shortcuts for you and says when a payment last came in.
 
@@ -31,7 +31,7 @@ An automation made on an earlier iOS is moved over by the update, so there shoul
 7. Do the same for **Merchant**, picking **Merchant**. Then tap the arrow to see **Card** and pick **Card or Pass**. Skip Card if you only pay with Monzo.
 8. Tap **Done**.
 
-Leave **Show When Run** on for the action: that's the message about your food-out week.
+Leave **Show When Run** on for the action: that's the message about your eating-out week.
 
 If Kerb is closed when you pay, the payment is added the next time you open it. If Kerb is running, it's added straight away.
 
@@ -52,7 +52,7 @@ If nothing arrives, check in Shortcuts that the automation is on, that it covers
 
 - The payment is saved as an expense with the merchant as its title and "Apple Pay · <card>" as its note. It goes into your Monzo account in Kerb if you've connected Monzo, otherwise your selected account.
 - A payment with another bank's card doesn't go into the Monzo account. Kerb uses the account with that bank's name, otherwise your selected account (or another that isn't Monzo). If Monzo is your only account, Kerb creates one named after the card. Kerb tells cards apart by the name Shortcuts sends, so fill in the **Card** field.
-- The category comes from what Kerb has learned for that merchant (if you re-categorise a payment, later ones from the same merchant follow your choice). Otherwise it's the category Monzo gave that merchant last time, or Dining for a takeaway Kerb knows. Failing that it goes into Shopping, or your first expense category. You're never asked, so logging is instant. Change it later if it's wrong.
+- The category comes from what Kerb has learned for that merchant (if you re-categorise a payment, later ones from the same merchant follow your choice). Otherwise it's the category Monzo gave that merchant last time, or Eating out for a takeaway Kerb knows. Failing that it goes into Shopping, or your first expense category. You're never asked, so logging is instant. Change it later if it's wrong.
 - After logging, Kerb shows **Safe to spend today** after this purchase and re-checks your category caps (80% and 100% alerts).
 
 ## Limits

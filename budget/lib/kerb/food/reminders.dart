@@ -30,8 +30,8 @@ Future<void> schedulePrep(FoodWeek food, DateTime now) async {
         DateTime(next.year, next.month, next.day + 7 * i, 9),
         'Meal prep day',
         i == 0
-            ? 'Last week: ${formatGbpCompact(spent / 100)} on food out at last update. Pack a lunch today.'
-            : 'Prep your meals and check last week’s food out in Kerb.',
+            ? 'Last week: ${formatGbpCompact(spent / 100)} on eating out at last update. Pack a lunch today.'
+            : 'Prep your meals and check last week’s eating out in Kerb.',
         'kerbPrep');
   }
 }

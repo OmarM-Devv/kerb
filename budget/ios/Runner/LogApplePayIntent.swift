@@ -99,7 +99,7 @@ enum KerbApplePayQueue {
     return pence > 0 ? pence : nil
   }
 
-  /// Midnight starting the food-out week that holds [now], and its date.
+  /// Midnight starting the eating-out week that holds [now], and its date.
   /// [day] is 1 (Monday) to 7, as in Dart.
   static func weekStart(_ now: Date, day: Int) -> (date: Date, key: String)? {
     var calendar = Calendar(identifier: .gregorian)
@@ -135,8 +135,10 @@ enum KerbApplePayQueue {
           let brands = snap["brands"] as? [String], let names = snap["names"] as? [String],
           let week = weekStart(now, day: day) else { return nil }
 
+    // Known names that Monzo files elsewhere. Missing before this was added.
+    let not = snap["not"] as? [String] ?? []
     func matches(_ key: String) -> Bool {
-      if key.isEmpty { return false }
+      if key.isEmpty || not.contains(key) { return false }
       return names.contains(key) || brands.contains(where: { " \(key) ".contains(" \($0) ") })
     }
     guard matches(normalise(merchant)) else { return nil }
@@ -157,9 +159,9 @@ enum KerbApplePayQueue {
     }
     let paid = "\(money(price)) at \(merchant)."
     if total > cap {
-      return "\(paid) Over your food-out limit by \(money(total - cap)) this week. Meal prep’s waiting at home."
+      return "\(paid) Over your eating-out limit by \(money(total - cap)) this week. Meal prep’s waiting at home."
     }
-    return "\(paid) That’s \(money(total)) of your \(money(cap)) food-out week. \(money(cap - total)) left."
+    return "\(paid) That’s \(money(total)) of your \(money(cap)) eating-out week. \(money(cap - total)) left."
   }
 
   /// Every pending entry, oldest first. Nothing is removed.

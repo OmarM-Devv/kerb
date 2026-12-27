@@ -55,7 +55,7 @@ void main() {
           reason: 'category $id'));
     });
     test('saved choice, then food out, then category', () {
-      final Entry greggs = e(now, 'Greggs', '2', -1);
+      final Entry greggs = e(now, 'Greggs', '3', -1);
       expect(kindOf(greggs, const {}, rules), Choice.want);
       expect(kindOf(greggs, const {'greggs': 'need'}, rules), Choice.need);
       expect(kindOf(greggs, const {'greggs': 'waste'}, rules), Choice.waste);

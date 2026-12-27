@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 
 import 'package:budget/kerb/caps/caps_math.dart';
+import 'package:budget/kerb/categorise/categoriser.dart'
+    show CashewDefaultCategory;
 import 'package:budget/kerb/payday/dates.dart';
 import 'package:budget/kerb/review/review.dart';
 
@@ -71,34 +73,48 @@ bool brandMatch(String key) =>
     wholeBrands.contains(key) ||
     brands.any((brand) => ' $key '.contains(' $brand '));
 
-/// Stands in for a category, as food out spans several.
+/// Stands in for a category, as eating out isn't only one.
 const foodOutPk = 'kerb.foodOut';
 
+/// What counts as eating out. Monzo's category decides, so the total matches
+/// Monzo's, unless he tagged the merchant or moved the payment himself. The
+/// built-in names only decide for a payment Monzo hasn't reported yet.
 class FoodRules {
-  FoodRules(this.tags, [this.learned = const {}]);
+  FoodRules(this.tags,
+      {this.eatingOut = const {}, this.notEatingOut = const {}});
   final Set<String> tags;
 
-  /// Merchants Monzo usually calls eating out. Only used until Monzo has
-  /// reported the payment itself.
-  final Set<String> learned;
-  bool matches(Entry e) =>
-      e.dining ||
-      tags.contains(e.key) ||
-      e.source == null && learned.contains(e.key) ||
-      e.source != 'transfers' && brandMatch(e.key);
+  /// Merchants Monzo mostly files as eating out, and built-in names it mostly
+  /// doesn't. For payments it hasn't reported yet.
+  final Set<String> eatingOut, notEatingOut;
 
-  static Set<String> learn(Iterable<Entry> entries) {
+  bool matches(Entry e) {
+    if (tags.contains(e.key) || e.categoryId == CashewDefaultCategory.dining)
+      return true;
+    // Shopping is also where Kerb puts a tap it knows nothing about, so it
+    // doesn't show that he moved it.
+    if (e.categoryId.isNotEmpty &&
+        e.categoryId != CashewDefaultCategory.shopping) return false;
+    if (e.source != null) return e.source == 'eating_out';
+    return eatingOut.contains(e.key) ||
+        brandMatch(e.key) && !notEatingOut.contains(e.key);
+  }
+
+  /// Adds what [entries] show about each merchant.
+  FoodRules learnFrom(Iterable<Entry> entries) {
     final votes = <String, int>{};
     for (final e in entries) {
-      if (e.source == null || e.spent == 0 || !_named(e) || brandMatch(e.key))
-        continue;
-      votes.update(e.key, (n) => n + (e.dining ? 1 : -1),
-          ifAbsent: () => e.dining ? 1 : -1);
+      if (e.source == null || e.spent == 0 || !_named(e)) continue;
+      final vote = FoodRules(const {}).matches(e) ? 1 : -1;
+      votes.update(e.key, (n) => n + vote, ifAbsent: () => vote);
     }
-    return {
+    return FoodRules(tags, eatingOut: {
       for (final v in votes.entries)
         if (v.value > 0) v.key
-    };
+    }, notEatingOut: {
+      for (final v in votes.entries)
+        if (v.value < 0 && !tags.contains(v.key) && brandMatch(v.key)) v.key
+    });
   }
 }
 
@@ -155,7 +171,7 @@ class FoodWeek {
   FoodWeek(List<Entry> entries, FoodRules tagged, DateTime now,
       DateTime started, this.day, this.limit)
       : week = prepWeek(now, day),
-        rules = FoodRules(tagged.tags, FoodRules.learn(entries)) {
+        rules = tagged.learnFrom(entries) {
     final cost = lessRefunds(entries.where((e) => !e.when.isAfter(now)));
     final cutoff = DateTime(started.year, started.month);
     final from = DateTime(started.year, started.month - 12);
@@ -212,9 +228,15 @@ class FoodWeek {
         'cap': limit,
         'spent': spent,
         'brands': brands,
-        'names': {...wholeBrands, ...rules.tags, ...rules.learned.take(100)}
-            .where((s) => s.length <= 96)
-            .toList()
+        'names': [
+          for (final s in {
+            ...wholeBrands,
+            ...rules.tags,
+            ...rules.eatingOut.take(100)
+          })
+            if (s.length <= 96) s
+        ],
+        'not': rules.notEatingOut.toList()
       };
 }
 

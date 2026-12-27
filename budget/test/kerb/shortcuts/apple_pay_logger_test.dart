@@ -136,7 +136,7 @@ void main() {
       expect(await of(''), '3');
     });
 
-    test('is Dining for a known takeaway', () async {
+    test('is Eating out for a known takeaway', () async {
       expect(await of("McDonald's"), '1');
       backend.categories = const [CategoryInfo(pk: '3', name: 'Shopping')];
       expect(await of('Greggs'), '3');

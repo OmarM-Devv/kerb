@@ -29,7 +29,8 @@ for c in cases["messages"] as! [[String: Any]] {
   UserDefaults.standard.removeObject(forKey: "kerb.foodSnapshot")
   if let week = c["week"] {
     KerbApplePayQueue.setSnapshot(["start": week, "day": 7, "cap": 2500, "spent": c["spent"]!,
-                                  "brands": ["greggs", "mcdonald s"], "names": ["fake cafe"]])
+                                  "brands": ["greggs", "mcdonald s"], "names": ["fake cafe"],
+                                  "not": ["greggs fake shop"]])
   }
   let queue = (c["queue"] as! [[String]]).map { ["merchant": $0[0], "amount": $0[1], "timestamp": $0[2]] }
   check(c["why"] as! String,

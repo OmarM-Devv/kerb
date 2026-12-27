@@ -99,7 +99,7 @@ class CapAlertService {
     if (alerts.isEmpty) return;
     await store.setJson(key, ledger.toJson());
     for (final alert in alerts) {
-      await _send(alert, 'Food out');
+      await _send(alert, 'Eating out');
     }
   }
 

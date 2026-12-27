@@ -8,7 +8,7 @@
 //   2. dedupe against Monzo: if Monzo sync already imported the payment
 //      (fitTap), don't log it again;
 //   3. category from MerchantCategoriser, else what Monzo called this
-//      merchant last time, else Dining for a known takeaway, else a default
+//      merchant last time, else Eating out for a known takeaway, else a default
 //      expense category;
 //   4. insert, show "safe to spend today", re-check caps.
 //
