@@ -1,8 +1,6 @@
 // Moving to Monzo's own category names, on a real database: once, without
 // touching what he chose, and safe if it's cut short or a backup is restored.
 
-import 'dart:typed_data';
-
 import 'package:budget/database/tables.dart';
 import 'package:budget/kerb/caps/caps_math.dart';
 import 'package:budget/kerb/caps/caps_store.dart';
