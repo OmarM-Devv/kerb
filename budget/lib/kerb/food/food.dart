@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:budget/kerb/caps/caps_math.dart';
 import 'package:budget/kerb/categorise/categoriser.dart'
     show CashewDefaultCategory;
+import 'package:budget/kerb/categorise/monzo_categories.dart';
 import 'package:budget/kerb/payday/dates.dart';
 import 'package:budget/kerb/review/review.dart';
 
@@ -91,10 +92,13 @@ class FoodRules {
   bool matches(Entry e) {
     if (tags.contains(e.key) || e.categoryId == CashewDefaultCategory.dining)
       return true;
-    // Shopping is also where Kerb puts a tap it knows nothing about, so it
-    // doesn't show that he moved it.
+    // Shopping and General are also where Kerb puts a tap it knows nothing
+    // about, so they don't show that he moved it.
     if (e.categoryId.isNotEmpty &&
-        e.categoryId != CashewDefaultCategory.shopping) return false;
+        e.categoryId != CashewDefaultCategory.shopping &&
+        !(e.source == null && e.categoryId == MonzoCategoryPk.general)) {
+      return false;
+    }
     if (e.source != null) return e.source == 'eating_out';
     return eatingOut.contains(e.key) ||
         brandMatch(e.key) && !notEatingOut.contains(e.key);

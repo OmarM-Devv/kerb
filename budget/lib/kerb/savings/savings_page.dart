@@ -164,7 +164,7 @@ class _SavingsPageState extends State<SavingsPage> {
                       'pay cycle${p.everydayCycles == 1 ? '' : 's'}'
                   : 'Category caps',
               -p.living),
-        _line('Food out · ${_money(p.weekly)} × ${p.period.lengthInDays}/7',
+        _line('Eating out · ${_money(p.weekly)} × ${p.period.lengthInDays}/7',
             -p.food),
         const Divider(),
         _line('Planned savings', p.savings),
@@ -185,9 +185,9 @@ class _SavingsPageState extends State<SavingsPage> {
                   'No payments recorded for that cycle. Import history in Review.')
             else ...[
               _line('Kept · money in less money out', report.kept),
-              _line('Food out · target ${_money(report.target)}', report.food),
+              _line('Eating out · target ${_money(report.target)}', report.food),
               const Divider(),
-              const Text('Top leaks · wants, waste and food out'),
+              const Text('Top leaks · wants, waste and eating out'),
               if (report.leaks.isEmpty) const Text('None identified'),
               for (final m in report.leaks) _line(m.name, m.total),
             ],

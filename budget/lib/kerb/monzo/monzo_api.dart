@@ -444,7 +444,11 @@ class MonzoApiClient {
       final bool last = !windowEnd.isBefore(until ?? now);
       final String? before =
           last ? (until == null ? null : rfc3339(until)) : rfc3339(windowEnd);
-      String cursor = rfc3339(windowStart);
+      // A second's overlap with the window before: Monzo doesn't say whether a
+      // payment made exactly on an edge is in either. Repeats are dropped by id.
+      String cursor = rfc3339(pages == 0
+          ? windowStart
+          : windowStart.subtract(const Duration(seconds: 1)));
       final Set<String> seenCursors = {};
       while (pages < maxPages) {
         final List<MonzoTransaction> page = await listTransactionsPage(

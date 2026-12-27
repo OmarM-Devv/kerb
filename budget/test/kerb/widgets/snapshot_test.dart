@@ -55,7 +55,7 @@ void main() {
     expect(days(s), hasLength(14));
     expect(days(s).first['safe'], isNull);
     expect(days(s).first['nextBill'], isNull);
-    expect(days(s).first['week'], {'spent': 0, 'cap': 2500, 'streak': 0});
+    expect(days(s).first['week'], {'spent': 0, 'cap': 2500, 'start': '2026-05-31', 'streak': 0});
     expect(days(s).first['month'], {
       'spent': 0,
       'label': 'Jun',
@@ -110,7 +110,7 @@ void main() {
         shop(DateTime(2027, 1, 2), 210000),
       ]);
       expect(day(s, '2027-01-20')['safe'],
-          {'today': 0, 'left': 0, 'daysToPayday': 8, 'over': true});
+          {'today': 0, 'left': -10000, 'daysToPayday': 8, 'over': true});
       expect(day(s, '2027-01-28')['safe']['over'], isFalse);
     });
 
@@ -210,11 +210,11 @@ void main() {
     test('week, month, and the same point last month', () {
       final s = build(now, entries: entries);
       expect(day(s, '2027-01-01')['week'],
-          {'spent': 1250, 'cap': 2500, 'streak': 1});
+          {'spent': 1250, 'cap': 2500, 'start': '2026-12-27', 'streak': 1});
       expect(day(s, '2027-01-02')['week']['spent'], 1250);
       // Sunday: a new week.
       expect(day(s, '2027-01-03')['week'],
-          {'spent': 0, 'cap': 2500, 'streak': 2});
+          {'spent': 0, 'cap': 2500, 'start': '2027-01-03', 'streak': 2});
       expect(day(s, '2027-01-01')['month'], {
         'spent': 0,
         'label': 'Jan',

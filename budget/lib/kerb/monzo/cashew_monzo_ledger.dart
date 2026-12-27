@@ -7,6 +7,7 @@ import 'package:budget/database/tables.dart';
 import 'package:budget/kerb/categorise/monzo_categories.dart';
 import 'package:budget/kerb/monzo/monzo_ledger.dart';
 import 'package:budget/kerb/shortcuts/apple_pay_card.dart';
+import 'package:budget/kerb/widgets/cash_app.dart' show cashAccountPk;
 import 'package:budget/pages/addWalletPage.dart'
     show initializeBalanceCorrectionCategory;
 import 'package:budget/struct/databaseGlobal.dart';
@@ -190,9 +191,11 @@ class CashewMonzoLedger implements MonzoLedger {
   @override
   Future<List<LedgerTransaction>> rowsBetween(
       DateTime start, DateTime end) async {
+    // Cash is never a card payment, whatever the amount.
+    final String? cash = await cashAccountPk();
     final Set<String> pounds = {
       for (final TransactionWallet w in await database.getAllWallets())
-        if ((w.currency ?? "gbp") == "gbp") w.walletPk
+        if ((w.currency ?? "gbp") == "gbp" && w.walletPk != cash) w.walletPk
     };
     final List<Transaction> rows = await (database.select(database.transactions)
           ..where((t) =>

@@ -20,6 +20,7 @@
 // it is tested with fakes. The app wiring is in apple_pay_app.dart.
 
 import 'package:budget/kerb/categorise/categoriser.dart';
+import 'package:budget/kerb/categorise/monzo_categories.dart';
 import 'package:budget/kerb/dedupe/dedupe.dart';
 import 'package:budget/kerb/food/food.dart' show brandMatch;
 import 'package:budget/kerb/kerb_backup.dart';
@@ -112,8 +113,13 @@ const Duration applePayRepeatWindow = Duration(minutes: 2);
 /// expense category. Null if there are no expense categories at all.
 String? defaultExpenseCategoryPk(List<CategoryInfo> categories) {
   if (categories.isEmpty) return null;
-  if (categories.any((c) => c.pk == CashewDefaultCategory.shopping)) {
-    return CashewDefaultCategory.shopping;
+  // General is Monzo's word for "don't know". It's only there once a payment
+  // has needed it.
+  for (final String pk in const [
+    MonzoCategoryPk.general,
+    CashewDefaultCategory.shopping
+  ]) {
+    if (categories.any((c) => c.pk == pk)) return pk;
   }
   final List<CategoryInfo> sorted = List.of(categories)
     ..sort((a, b) => a.order.compareTo(b.order));
@@ -132,7 +138,10 @@ String? walletForCard(
   if (otherCard == null) {
     return wallets.where(isMonzo).firstOrNull?.pk ?? selectedPk;
   }
-  final List<WalletInfo> rest = wallets.where((w) => !isMonzo(w)).toList();
+  // Nor the cash account: no card pays from it.
+  final List<WalletInfo> rest = wallets
+      .where((w) => !isMonzo(w) && w.name.trim().toLowerCase() != "cash")
+      .toList();
   final String card = " ${normaliseMerchant(otherCard)} ";
   for (final WalletInfo w in rest) {
     final String name = normaliseMerchant(w.name);

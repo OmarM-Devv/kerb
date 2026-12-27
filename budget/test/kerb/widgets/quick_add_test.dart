@@ -329,6 +329,19 @@ void main() {
     expect(await p.total(), -1501);
   });
 
+  test('nor on a full import, or after a restore lost the links', () async {
+    tapIn('A1', 750, '1', p.now);
+    await drain();
+    p.bank.addTx(fakeTx('tx_card', p.now, -750, merchant: 'Fake Trainers'));
+    await p.run(full: true);
+    expect(await p.total(), -1500);
+    expect(await p.reviews(), isEmpty);
+    await p.restore(await p.backup(kerbData: false));
+    await p.approve();
+    await p.run(full: true);
+    expect(await p.total(), -1500);
+  });
+
   test('how often he types into each category', () async {
     tapIn('A1', 750, '4', p.now);
     tapIn('A2', 750, '4', p.now);

@@ -173,6 +173,7 @@ class _Money {
     final SafeToSpend safe = computeSafeToSpend(
         s, within(coveringRange(i.caps, now, payday: s)), now,
         heldPence: forecast.extraHeld,
+        billsToday: forecast.paidToday,
         // The next pay isn't in the balance Kerb last saw.
         balance: b == null || later
             ? null
@@ -186,7 +187,10 @@ class _Money {
     return {
       'safe': {
         'today': _pence(safe.safeToSpendToday),
-        'left': math.max(0, _pence(left)),
+        // Below zero says how far over, so the widget can too.
+        'left': safe.isOverspent
+            ? _pence(safe.remaining)
+            : math.max(0, _pence(left)),
         'daysToPayday': safe.daysLeft,
         'over': safe.isOverspent,
       },
@@ -300,6 +304,7 @@ class _Food {
       'week': {
         'spent': week.spent,
         'cap': week.limit,
+        'start': isoDate(week.week.start),
         'streak': week.streak,
       },
       'month': {
