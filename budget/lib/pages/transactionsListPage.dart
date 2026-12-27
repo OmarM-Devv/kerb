@@ -342,8 +342,10 @@ class AutoPayTransactionsSetting extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SettingsContainer(
-      title: "auto-mark-transactions".tr(),
-      description: "auto-mark-transactions-description".tr(),
+      // Kerb: says what happens once Monzo is connected.
+      title: "Planned payments",
+      description: "Marks them paid on the day. With Monzo connected, "
+          "the real payment comes in instead",
       icon: appStateSettings["outlinedIcons"]
           ? Icons.check_circle_outlined
           : Icons.check_circle_rounded,
