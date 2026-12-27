@@ -130,8 +130,14 @@ String normaliseMerchant(String raw) {
   return s == "unknown merchant" ? "" : s;
 }
 
+/// Words that say nothing about which shop it is.
+const Set<String> _filler = {
+  "and", "for", "from", "with", "you", "your", "com", "www", "net", "org",
+};
+
 /// True when either name is empty, one normalised name contains the other,
-/// or they share a significant (>= 3 letter) word.
+/// or they share a significant (>= 3 letter) word. Names of one or two
+/// letters must appear as a word: "EE" is not in "coffee".
 bool merchantsSimilar(String a, String b) {
   final String na = normaliseMerchant(a);
   final String nb = normaliseMerchant(b);
@@ -139,8 +145,14 @@ bool merchantsSimilar(String a, String b) {
   if (na == nb) return true;
   final String ca = na.replaceAll(" ", "");
   final String cb = nb.replaceAll(" ", "");
+  if (ca == cb) return true;
+  if (ca.length < 3 || cb.length < 3) {
+    return " $na ".contains(" $nb ") || " $nb ".contains(" $na ");
+  }
   if (ca.contains(cb) || cb.contains(ca)) return true;
-  final Set<String> wa = na.split(" ").where((w) => w.length >= 3).toSet();
-  final Set<String> wb = nb.split(" ").where((w) => w.length >= 3).toSet();
-  return wa.intersection(wb).isNotEmpty;
+  Set<String> words(String s) => {
+        for (final String w in s.split(" "))
+          if (w.length >= 3 && !_filler.contains(w)) w
+      };
+  return words(na).intersection(words(nb)).isNotEmpty;
 }

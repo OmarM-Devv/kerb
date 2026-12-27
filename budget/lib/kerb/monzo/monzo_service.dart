@@ -19,7 +19,6 @@ import 'package:budget/kerb/monzo/own_accounts.dart';
 import 'package:budget/kerb/monzo/secret_store.dart';
 import 'package:budget/kerb/monzo/sync_review.dart';
 import 'package:flutter/foundation.dart';
-import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
 /// Redirect URIs Kerb supports. The one chosen in settings must be entered
@@ -119,6 +118,11 @@ class MonzoService {
 
   static const Duration autoSyncThrottle = Duration(minutes: 10);
 
+  /// Set when he asked for the full history again, until he has logged in
+  /// (iOS may close Kerb meanwhile). Not in [MonzoSyncState], which a running
+  /// sync would overwrite.
+  static const String _fullHistoryKey = "monzo.fullHistoryAsked";
+
   final MonzoApiClient api;
   final MonzoSync sync;
   final KerbStore? _store;
@@ -135,9 +139,11 @@ class MonzoService {
   MonzoPhase? _transient; // waitingForLogin / waitingForApproval / syncing
   String? _message;
   MonzoBalance? _balance;
-  int _generation = 0; // bumped on disconnect to cancel polling
+  int _generation = 0; // bumped on disconnect to cancel polling and sync
   Future<MonzoSyncResult?>? _running;
   bool _polling = false;
+  bool _connecting = false; // a login has just come back
+  Uri? _redirect; // the link it came back with
 
   static Future<bool> _launchExternal(Uri url) =>
       launchUrl(url, mode: LaunchMode.externalApplication);
@@ -147,7 +153,11 @@ class MonzoService {
   // ---------------------------------------------------------------------
 
   Future<MonzoStatus> refreshStatus() async {
-    await SyncReview.load(store); // sets syncReviewsWaiting
+    try {
+      await sync.dropAnswered(); // also sets syncReviewsWaiting
+    } catch (e) {
+      debugPrint("Kerb Monzo: reviews not checked: ${_describe(e)}");
+    }
     final MonzoSyncState state = await MonzoSyncState.load(store);
     MonzoPhase phase;
     if (!await api.hasClientCredentials()) {
@@ -201,14 +211,32 @@ class MonzoService {
     await refreshStatus();
   }
 
-  /// Opens auth.monzo.com in Safari.
-  Future<bool> connect() async {
+  /// Where he creates the client ID and secret.
+  Future<bool> openDeveloperSite() =>
+      _open(Uri.parse("https://developers.monzo.com"));
+
+  /// Brings up the Monzo app, where he approves Kerb.
+  Future<bool> openMonzoApp() => _open(Uri.parse("monzo://"));
+
+  Future<bool> _open(Uri url) async {
     try {
+      return await _launcher(url);
+    } catch (e) {
+      debugPrint("Kerb Monzo: couldn't open ${url.scheme}: ${e.runtimeType}");
+      return false;
+    }
+  }
+
+  /// Opens auth.monzo.com in Safari. [fullHistory]: read everything again
+  /// afterwards, not just what's new.
+  Future<bool> connect({bool fullHistory = false}) async {
+    try {
+      await store.setString(_fullHistoryKey, fullHistory ? "1" : null);
       final Uri url = await api.buildAuthUrl(redirectUri: await redirectUri());
       _transient = MonzoPhase.waitingForLogin;
       _say("Enter your Monzo email in Safari, then open the email link on this phone.");
       await refreshStatus();
-      final bool opened = await _launcher(url);
+      final bool opened = await _open(url);
       if (!opened) {
         _transient = null;
         _say("Couldn't open Safari.");
@@ -226,30 +254,63 @@ class MonzoService {
   /// then (in the background) waits for approval in the Monzo app and
   /// imports the full history.
   Future<bool> handleRedirect(Uri uri) async {
+    // iOS hands over the link that opened Kerb twice.
+    if (uri == _redirect) return false;
+    _redirect = uri;
+    _connecting = true; // no sync on the old login's terms from here
     try {
-      await api.completeAuth(uri, redirectUri: await redirectUri());
-    } catch (e) {
-      debugPrint("Kerb Monzo: auth redirect failed: ${_describe(e)}");
+      try {
+        await api.completeAuth(uri, redirectUri: await redirectUri());
+      } catch (e) {
+        debugPrint("Kerb Monzo: auth redirect failed: ${_describe(e)}");
+        final bool wrongLink = e is MonzoAuthRedirectError &&
+            e.reason == MonzoAuthRedirectError.wrongState;
+        // The right link may still come.
+        if (!wrongLink) _transient = null;
+        _say(wrongLink
+            ? "That login link was from an earlier try. Open the newest email "
+                "from Monzo, or tap Connect to get a new one."
+            : e is MonzoAuthRedirectError
+                ? "Monzo didn't finish the login. Tap Connect to try again."
+                : _loginFailed(e));
+        await refreshStatus();
+        _redirect = null; // worth another go
+        return false;
+      }
+      await _syncEnded();
+      final MonzoSyncState state = await MonzoSyncState.load(store);
+      final DateTime? last = state.lastSyncAt;
+      // Approving again every 90 days only needs what's new, unless some
+      // payments are missing or too old for a normal sync.
+      if (await store.getString(_fullHistoryKey) != null ||
+          state.fullHistoryPartial ||
+          last == null ||
+          _now().toUtc().difference(last) > MonzoSync.incrementalLimit) {
+        state.fullHistoryDone = false;
+      }
+      state.approvedAt = null;
+      state.lastError = null;
+      await state.save(store);
+      await store.setString(_fullHistoryKey, null);
       _transient = null;
-      _say(e is MonzoAuthRedirectError
-          ? "Monzo login didn't complete (${e.reason}). Tap Connect to try again."
-          : "Monzo login failed (${_describe(e)}). Tap Connect to try again.");
-      await refreshStatus();
-      return false;
+      unawaited(waitForApprovalAndImport());
+      return true;
+    } finally {
+      _connecting = false;
     }
-    final MonzoSyncState state = await MonzoSyncState.load(store);
-    state.approvedAt = null;
-    state.fullHistoryDone = false;
-    state.lastError = null;
-    await state.save(store);
-    _transient = null;
-    unawaited(waitForApprovalAndImport());
-    return true;
+  }
+
+  /// Waits for a sync that is under way: it holds its own copy of the state
+  /// and would write it over a change made now.
+  Future<void> _syncEnded() async {
+    try {
+      await _running;
+    } catch (_) {}
   }
 
   /// Polls /ping/whoami (and /accounts, which stays 403 until approval)
   /// every [pollInterval] for up to [approvalTimeout]. On approval, starts
-  /// the full-history import straight away (Monzo allows >90 days only in
+  /// the import straight away (Monzo allows >90 days only in
   /// the first 5 minutes).
   Future<bool> waitForApprovalAndImport() async {
     if (_polling) return false;
@@ -262,14 +323,18 @@ class MonzoService {
       await refreshStatus();
       while (gen == _generation) {
         if (await _isApproved()) {
+          if (gen != _generation) break;
           _transient = null;
           final MonzoSyncState state = await MonzoSyncState.load(store);
           state.approvedAt = _now().toUtc();
-          state.fullHistoryDone = false;
           await state.save(store);
-          _say("Approved. Importing your full history, keep Kerb open...");
+          final bool full = !state.fullHistoryDone;
+          _say(full
+              ? "Approved. Importing your full history, keep Kerb open..."
+              : "Approved. Getting your latest payments...");
           await refreshStatus();
-          await syncNow(forceFull: true);
+          await (_running ??= _sync(forceFull: full)
+              .whenComplete(() => _running = null));
           return true;
         }
         if (!_now().isBefore(deadline)) break;
@@ -314,10 +379,15 @@ class MonzoService {
   // ---------------------------------------------------------------------
 
   /// "Sync now". Single flight: concurrent calls share one run.
-  Future<MonzoSyncResult?> syncNow({bool forceFull = false}) =>
-      _running ??= _sync(forceFull).whenComplete(() => _running = null);
+  Future<MonzoSyncResult?> syncNow({bool forceFull = false}) async {
+    // Refused until he approves, which would look like a lapsed login.
+    if (_connecting || _polling) return null;
+    return _running ??=
+        _sync(forceFull: forceFull).whenComplete(() => _running = null);
+  }
 
-  Future<MonzoSyncResult?> _sync(bool forceFull) async {
+  Future<MonzoSyncResult?> _sync({bool forceFull = false}) async {
+    final int gen = _generation;
     if (!await api.hasTokens()) {
       await refreshStatus();
       return null;
@@ -329,27 +399,42 @@ class MonzoService {
     }
     _transient = MonzoPhase.syncing;
     await refreshStatus();
+    // Alongside, not after: safe to spend only waits for the slower of them.
+    final Future<String?> balance = _balanceOf();
     try {
       final MonzoSyncResult r = await sync.run(forceFull: forceFull);
       _say(_summary(r));
-      try {
-        await loadBalance();
-      } catch (_) {}
+      if (await balance != await api.secrets.read(MonzoSecretKeys.accountId)) {
+        await _balanceOf(); // first sync, or another account
+      }
       return r;
     } on MonzoAuthExpired {
-      await _markReconnect("Monzo login expired. Tap Connect to log in again.");
+      await _markReconnect("Monzo login expired. Tap Reconnect to log in again.");
       return null;
     } on MonzoInsufficientPermissions {
-      await _markReconnect("Monzo has paused Kerb's access (it needs "
-          "re-approving about every 90 days). Tap Connect, then approve in the Monzo app.");
+      await _markReconnect("Monzo has paused Kerb's access (it asks you to "
+          "approve again about every 90 days). Tap Reconnect, then approve in the Monzo app.");
       return null;
     } catch (e) {
       debugPrint("Kerb Monzo: sync failed: ${_describe(e)}");
-      _say("Sync failed (${_describe(e)}). Try again later.");
+      _say(_syncFailed(e));
       return null;
     } finally {
       _transient = null;
+      // He disconnected meanwhile: this run may have written over that.
+      if (gen != _generation) await _forgetLogin();
       await refreshStatus();
+    }
+  }
+
+  /// Loads the balance and returns the account it's for, or null if it
+  /// couldn't: it must never fail the sync.
+  Future<String?> _balanceOf() async {
+    try {
+      final String? id = await api.secrets.read(MonzoSecretKeys.accountId);
+      return await loadBalance() == null ? null : id;
+    } catch (_) {
+      return null;
     }
   }
 
@@ -376,9 +461,16 @@ class MonzoService {
   Future<void> syncIfDue() async {
     try {
       if (!await api.hasTokens()) return;
-      if (_polling || _running != null) return;
+      if (_connecting || _polling || _running != null) return;
       final MonzoSyncState state = await MonzoSyncState.load(store);
-      if (state.lastError == "reconnect") return;
+      if (state.lastError == "reconnect") {
+        // He may have approved again in the Monzo app: no new login needed.
+        if (!await _isApproved() || _connecting || _polling) return;
+        state.lastError = null;
+        await state.save(store);
+        await syncNow();
+        return;
+      }
       if (state.approvedAt == null) {
         // Approved in the Monzo app while Kerb was closed or suspended?
         unawaited(waitForApprovalAndImport());
@@ -397,7 +489,10 @@ class MonzoService {
   Future<MonzoBalance?> loadBalance() async {
     final String? accountId = await api.secrets.read(MonzoSecretKeys.accountId);
     if (accountId == null) return null;
-    _balance = await api.getBalance(accountId);
+    final int gen = _generation;
+    final MonzoBalance b = await api.getBalance(accountId);
+    if (gen != _generation) return null; // disconnected meanwhile
+    _balance = b;
     // Kerb: safe to spend never exceeds what's in the account.
     await LastBalance.save(store, _balance!.balancePence, _now());
     kerbBudgetSettingsChanged.value++;
@@ -415,6 +510,7 @@ class MonzoService {
       OwnAccounts.savePayees(store, payees);
 
   Future<void> chooseAccount(MonzoAccount account) async {
+    await _syncEnded();
     await sync.chooseAccount(account);
     _balance = null;
     await refreshStatus();
@@ -439,13 +535,19 @@ class MonzoService {
     _transient = null;
     _balance = null;
     await api.forgetAll();
+    await _forgetLogin();
+    await refreshStatus();
+  }
+
+  Future<void> _forgetLogin() async {
     final MonzoSyncState state = await MonzoSyncState.load(store);
     state.approvedAt = null;
     state.accountLabel = null;
     state.lastError = null;
+    // The next login may be to another account.
+    state.fullHistoryDone = false;
     await state.save(store);
     _say("Disconnected. Tokens and secrets deleted from this phone.");
-    await refreshStatus();
   }
 
   static String _summary(MonzoSyncResult r) {
@@ -460,13 +562,30 @@ class MonzoService {
         : "$body.";
   }
 
+  static const String _unreachable = "Couldn't reach Monzo. Check your "
+      "internet connection.";
+
+  static String _syncFailed(Object e) => switch (e) {
+        MonzoUnreachable() => "$_unreachable Kerb tries again next time you open it.",
+        MonzoApiException(statusCode: 429 || >= 500) =>
+          "Monzo is having problems. Kerb tries again next time you open it.",
+        MonzoApiException(code: "no_open_current_account") =>
+          "This Monzo login has no open current account.",
+        _ => "Sync failed (${_describe(e)}). Tap Sync now to try again.",
+      };
+
+  static String _loginFailed(Object e) => switch (e) {
+        MonzoUnreachable() => "$_unreachable Then tap Connect to try again.",
+        MonzoApiException(statusCode: 400 || 401 || 403) =>
+          "Monzo didn't accept the login. Check the client ID, secret and "
+              "redirect URL match developers.monzo.com, then tap Connect.",
+        _ => "Monzo login failed (${_describe(e)}). Tap Connect to try again.",
+      };
+
+  /// For logs, and the user when there's nothing better. No secrets.
   static String _describe(Object e) {
     if (e is MonzoApiException) {
       return "HTTP ${e.statusCode}${e.code == null ? "" : " ${e.code}"}";
-    }
-    if (e is http.ClientException ||
-        e.runtimeType.toString() == "SocketException") {
-      return "network error";
     }
     return e.runtimeType.toString();
   }

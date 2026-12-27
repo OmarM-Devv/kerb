@@ -6,6 +6,7 @@ import 'package:budget/kerb/monzo/own_accounts.dart';
 import 'package:budget/kerb/monzo/monzo_service.dart';
 import 'package:budget/kerb/monzo/sync_review.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 class MonzoSettingsBody extends StatefulWidget {
   const MonzoSettingsBody({required this.service, super.key});
@@ -134,7 +135,9 @@ class _MonzoSettingsBodyState extends State<MonzoSettingsBody> {
             ],
           ),
         );
-        if (picked != null) await _service.chooseAccount(picked);
+        if (picked == null) return;
+        await _service.chooseAccount(picked);
+        await _service.syncNow();
       });
 
   void _snack(String text) {
@@ -158,10 +161,16 @@ class _MonzoSettingsBodyState extends State<MonzoSettingsBody> {
               _StatusCard(status: status),
               for (final SyncReview r in _reviews) _reviewCard(r),
               const SizedBox(height: 16),
-              if (needsCredentials) ..._credentialFields() else
+              // What to do next comes first, whatever the state.
+              if (needsCredentials)
+                ..._credentialFields(status)
+              else ...[
+                ..._actions(status),
+                const SizedBox(height: 16),
                 _CredentialsSaved(
                   onChange: () => setState(() => _editingCredentials = true),
                 ),
+              ],
               const SizedBox(height: 8),
               _RedirectPicker(
                 value: status.redirectUri,
@@ -169,8 +178,10 @@ class _MonzoSettingsBodyState extends State<MonzoSettingsBody> {
                     ? null
                     : (v) => _run(() => _service.setRedirectUri(v)),
               ),
-              const SizedBox(height: 12),
-              ..._actions(status),
+              if (needsCredentials) ...[
+                const SizedBox(height: 12),
+                ..._actions(status),
+              ],
               const SizedBox(height: 24),
               ..._ownAccountFields(status),
               const SizedBox(height: 16),
@@ -249,18 +260,41 @@ class _MonzoSettingsBodyState extends State<MonzoSettingsBody> {
                     await _service
                         .setOwnPayees(OwnAccounts.parse(_ownPayees.text));
                     if (status.isConnected) await _service.syncNow();
+                    _snack("Saved.");
                   }),
           child: const Text("Save accounts"),
         ),
       ];
 
-  List<Widget> _credentialFields() => [
+  List<Widget> _credentialFields(MonzoStatus status) => [
         Text("Your Monzo developer client",
             style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 4),
         const Text(
-            "From developers.monzo.com (see docs/MONZO-SETUP.md). Stored only "
-            "in this phone's Keychain."),
+            "1. Sign in at developers.monzo.com with your Monzo email.\n"
+            "2. Tap Clients, then New OAuth Client. Name it Kerb, paste in the "
+            "redirect URL and set Confidentiality to Confidential.\n"
+            "3. Copy its client ID and secret here. They're stored only in "
+            "this phone's Keychain."),
+        Wrap(spacing: 8, children: [
+          TextButton(
+            key: const Key("monzo-developers"),
+            onPressed: () async {
+              if (!await _service.openDeveloperSite()) {
+                _snack("Couldn't open Safari.");
+              }
+            },
+            child: const Text("Open developers.monzo.com"),
+          ),
+          TextButton(
+            key: const Key("monzo-copy-redirect"),
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: status.redirectUri));
+              _snack("Redirect URL copied.");
+            },
+            child: const Text("Copy redirect URL"),
+          ),
+        ]),
         const SizedBox(height: 8),
         TextField(
           key: const Key("monzo-client-id"),
@@ -298,17 +332,39 @@ class _MonzoSettingsBodyState extends State<MonzoSettingsBody> {
             status.phase == MonzoPhase.needsReconnect ||
             status.phase == MonzoPhase.waitingForLogin ||
             status.phase == MonzoPhase.waitingForApproval);
+    final VoidCallback? connect = canConnect
+        ? () => _run(() async {
+              await _service.connect();
+            })
+        : null;
     return [
-      if (status.phase != MonzoPhase.notSetUp && !status.isConnected)
+      if (status.phase == MonzoPhase.waitingForApproval) ...[
+        FilledButton.icon(
+          key: const Key("monzo-open-app"),
+          onPressed: () async {
+            if (!await _service.openMonzoApp()) {
+              _snack("Open the Monzo app and approve Kerb there.");
+            }
+          },
+          icon: const Icon(Icons.open_in_new_rounded),
+          label: const Text("Open the Monzo app"),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton(
+          key: const Key("monzo-connect"),
+          onPressed: connect,
+          child: const Text("Log in again"),
+        ),
+      ] else if (status.phase != MonzoPhase.notSetUp && !status.isConnected)
         FilledButton.icon(
           key: const Key("monzo-connect"),
-          onPressed: canConnect ? () => _run(() async {
-                    await _service.connect();
-                  }) : null,
+          onPressed: connect,
           icon: const Icon(Icons.link_rounded),
-          label: Text(status.phase == MonzoPhase.needsReconnect
-              ? "Reconnect Monzo"
-              : "Connect Monzo"),
+          label: Text(switch (status.phase) {
+            MonzoPhase.needsReconnect => "Reconnect Monzo",
+            MonzoPhase.waitingForLogin => "Get a new link",
+            _ => "Connect Monzo",
+          }),
         ),
       if (status.isConnected) ...[
         FilledButton.icon(
@@ -336,7 +392,7 @@ class _MonzoSettingsBodyState extends State<MonzoSettingsBody> {
           onPressed: _busy
               ? null
               : () => _run(() async {
-                    await _service.connect();
+                    await _service.connect(fullHistory: true);
                   }),
           child: const Text("Re-import full history (log in again)"),
         ),

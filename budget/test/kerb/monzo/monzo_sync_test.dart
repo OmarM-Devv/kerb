@@ -1,6 +1,7 @@
 import 'package:budget/kerb/categorise/categoriser.dart';
 import 'package:budget/kerb/monzo/monzo_api.dart';
 import 'package:budget/kerb/monzo/monzo_ledger.dart';
+import 'package:budget/kerb/monzo/monzo_models.dart';
 import 'package:budget/kerb/monzo/monzo_state.dart';
 import 'package:budget/kerb/monzo/monzo_sync.dart';
 import 'package:budget/kerb/monzo/sync_review.dart';
@@ -331,6 +332,50 @@ void main() {
     expect((await map()).records['tx_del']!.deleted, isTrue);
   });
 
+  test('a pending payment he files under Savings in Monzo still settles',
+      () async {
+    await approve();
+    rig.fake.addTx(fakeTx('tx_p', now.subtract(const Duration(days: 1)), -5000,
+        merchant: 'Fake Broker', settled: false));
+    await rig.sync.run();
+    rig.fake.txById('tx_p')!
+      ..['category'] = 'savings'
+      ..['amount'] = -4500
+      ..['settled'] = now.toIso8601String();
+    rig.fake.now = now.add(const Duration(hours: 1));
+    await rig.sync.run();
+    expect(rig.ledger.transactions.values.single.amount, -45);
+    expect((await map()).records['tx_p']!.settled, isTrue);
+  });
+
+  test('switching account reads that account from as far back as Monzo allows',
+      () async {
+    await approve();
+    rig.fake.addTx(fakeTx('tx_1', now.subtract(const Duration(days: 1)), -100,
+        merchant: 'Fake Recent'));
+    await rig.sync.run();
+    rig.fake.now = now.add(const Duration(hours: 1));
+    await rig.sync.chooseAccount(MonzoAccount.fromJson({
+      ...rig.fake.accounts.first,
+      'id': 'acc_FAKEJOINT',
+    }));
+    rig.fake.requests.clear();
+    final MonzoSyncResult r = await rig.sync.run();
+    final q = rig.fake.requestsTo('/transactions').first.url.queryParameters;
+    expect(q['account_id'], 'acc_FAKEJOINT');
+    expect(now.difference(DateTime.parse(q['since']!)).inDays,
+        greaterThanOrEqualTo(88));
+    expect(r.partial, isTrue, reason: 'he is told older ones are missing');
+
+    // Choosing the same one again changes nothing.
+    rig.fake.now = now.add(const Duration(hours: 2));
+    await rig.sync.chooseAccount(MonzoAccount.fromJson({
+      ...rig.fake.accounts.first,
+      'id': 'acc_FAKEJOINT',
+    }));
+    expect((await MonzoSyncState.load(rig.store)).fullHistoryDone, isTrue);
+  });
+
   test('a closed saved account falls back to the open current account',
       () async {
     await approve();
@@ -404,6 +449,21 @@ void main() {
           ago: const Duration(minutes: -30)));
       await rig.sync.run();
       expect(categoryOf(await map(), 'tx_r2'), CashewDefaultCategory.billsFees);
+    });
+
+    test('a learned category that cannot be used falls back to Transfers',
+        () async {
+      await approve();
+      final MerchantCategoriser c = MerchantCategoriser(rig.store);
+      await c.learn('Fake Friend', 'deleted-pk');
+      await c.learn('Fake Relative', CashewDefaultCategory.income);
+      rig.fake
+        ..addTx(transfer('tx_f', -3000, 'Fake Friend'))
+        ..addTx(transfer('tx_r', -2000, 'Fake Relative'));
+      await rig.sync.run();
+      final MonzoImportMap m = await map();
+      expect(rig.ledger.categoryNames[categoryOf(m, 'tx_f')], 'Transfers');
+      expect(rig.ledger.categoryNames[categoryOf(m, 'tx_r')], 'Transfers');
     });
 
     test('earlier imports in Shopping move once; his own corrections stay',
