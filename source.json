@@ -1,0 +1,40 @@
+{
+  "name": "Kerb",
+  "identifier": "dev.omarm.kerb.source",
+  "subtitle": "Kerb updates",
+  "iconURL": "https://raw.githubusercontent.com/OmarM-Devv/kerb/main/budget/assets/icon/kerb-logo.png",
+  "tintColor": "#1F6F5E",
+  "apps": [
+    {
+      "name": "Kerb",
+      "bundleIdentifier": "dev.omarm.kerb",
+      "developerName": "Kerb",
+      "subtitle": "See what goes on wants",
+      "localizedDescription": "A personal finance app, built on Cashew.",
+      "iconURL": "https://raw.githubusercontent.com/OmarM-Devv/kerb/main/budget/assets/icon/kerb-logo.png",
+      "tintColor": "#1F6F5E",
+      "category": "utilities",
+      "versions": [
+        {
+          "version": "5.4.72",
+          "buildVersion": "72",
+          "date": "2026-12-27T17:13:25Z",
+          "localizedDescription": "iPhone widgets: safe to spend, quick add for cash, eating out by week and month, and what that money could have been. Hold down on your Home Screen or Lock Screen to add them.\nCategories now have Monzo's names, and their totals match Monzo's. A Shopping limit no longer includes General, Family or Cash.\n\"Safe to spend today\" is now what's left today. Going over shows what tomorrow's figure will be.\nKerb sorts needs and wants for you, and only asks about bigger payments it can't place.\nFar fewer settings, each saying what it does. Adding a purchase takes fewer taps.\nMany fixes, including rent day, refunds, reconnecting Monzo and restoring backups.",
+          "downloadURL": "https://github.com/OmarM-Devv/kerb/releases/download/kerb-build-72/Kerb-unsigned.ipa",
+          "size": 28873315,
+          "minOSVersion": "13.0"
+        }
+      ],
+      "version": "5.4.72",
+      "versionDate": "2026-12-27T17:13:25Z",
+      "versionDescription": "iPhone widgets: safe to spend, quick add for cash, eating out by week and month, and what that money could have been. Hold down on your Home Screen or Lock Screen to add them.\nCategories now have Monzo's names, and their totals match Monzo's. A Shopping limit no longer includes General, Family or Cash.\n\"Safe to spend today\" is now what's left today. Going over shows what tomorrow's figure will be.\nKerb sorts needs and wants for you, and only asks about bigger payments it can't place.\nFar fewer settings, each saying what it does. Adding a purchase takes fewer taps.\nMany fixes, including rent day, refunds, reconnecting Monzo and restoring backups.",
+      "downloadURL": "https://github.com/OmarM-Devv/kerb/releases/download/kerb-build-72/Kerb-unsigned.ipa",
+      "size": 28873315,
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {}
+      }
+    }
+  ],
+  "news": []
+}
