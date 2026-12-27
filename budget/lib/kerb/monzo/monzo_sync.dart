@@ -31,7 +31,8 @@
 //     app recorded the deletion; otherwise the database is an older backup:
 //     the payment is imported again and every other row in range is compared
 //     with Monzo;
-//   * a pending payment that Monzo later declines is set to £0;
+//   * a pending payment that Monzo later declines, or that he says was
+//     cancelled, is set to £0;
 //   * where Kerb can't be sure, it counts the payment once, deletes nothing,
 //     and lists it for review (sync_review.dart).
 
@@ -115,12 +116,19 @@ class MonzoSync {
 
   /// Remembers [account] as the one to sync.
   Future<void> chooseAccount(MonzoAccount account) async {
+    final String? saved = await api.secrets.read(MonzoSecretKeys.accountId);
     await api.secrets.write(MonzoSecretKeys.accountId, account.id);
     final MonzoSyncState state = await MonzoSyncState.load(store);
+    if (saved != null && saved != account.id) _startOver(state);
     state.accountLabel = account.label;
     state.accountCreated = account.created;
     await state.save(store);
   }
+
+  /// Another account: how far the last one was read means nothing for it.
+  static void _startOver(MonzoSyncState state) => state
+    ..fullHistoryDone = false
+    ..lastTransactionAt = null;
 
   /// Picks the account to sync: the saved one if still open, else the first
   /// open uk_retail current account. Also returns all own account ids
@@ -140,6 +148,7 @@ class MonzoSync {
       throw const MonzoApiException(404, "no_open_current_account");
     }
     if (chosen.id != saved) {
+      if (saved != null) _startOver(state);
       await api.secrets.write(MonzoSecretKeys.accountId, chosen.id);
     }
     state.accountLabel = chosen.label;
@@ -344,10 +353,16 @@ class MonzoSync {
         final MonzoImportMap map = await MonzoImportMap.load(store);
         final MonzoImportRecord? r = map.records[id];
         if (r == null) return;
-        await _flag(
-            id,
-            "${_describe(r.merchant, r.pence, r.created)} was pending and "
-            "Monzo no longer lists it. If it was cancelled, delete it in Kerb.");
+        await SyncReview.add(
+            store,
+            SyncReview(
+                id: id,
+                kind: ReviewKind.gone,
+                matchedTo: r.pk,
+                monzoPence: 0,
+                appPence: r.pence,
+                text: "${_describe(r.merchant, r.pence, r.created)} was "
+                    "pending and Monzo no longer lists it. Was it cancelled?"));
         r.settled = true;
         await map.save(store);
       });
@@ -435,8 +450,17 @@ class MonzoSync {
               text: "${_describe(name, pence, created)} is in Monzo but not in "
                   "Kerb. You may have deleted it, so Kerb hasn't added it."));
 
-  Future<void> _flag(String id, String text) =>
-      SyncReview.add(store, SyncReview(id: id, text: text));
+  /// Drops questions about an amount once he has changed the row to it, or
+  /// deleted the row.
+  Future<void> dropAnswered() async {
+    for (final SyncReview q in await SyncReview.load(store)) {
+      if (q.kind != ReviewKind.amount && q.kind != ReviewKind.gone) continue;
+      final LedgerTransaction? row = await ledger.find(q.matchedTo ?? "");
+      if (row == null || row.pence == q.monzoPence) {
+        await SyncReview.remove(store, q.id);
+      }
+    }
+  }
 
   static String _describe(String name, int pence, DateTime date) {
     final DateTime d = date.toLocal();
@@ -459,6 +483,10 @@ class MonzoSync {
           if (r.deleted) await _giveOwnRow(item.id, r, map);
         case ReviewKind.amount:
           await _answerAmount(item, r, item.monzoPence);
+        case ReviewKind.gone:
+          await _answerAmount(item, r, item.monzoPence);
+          r.pence = 0;
+          await map.save(store);
         case ReviewKind.match:
           if (r.pk != item.matchedTo) return;
           final LedgerTransaction? row = await ledger.find(r.pk);
@@ -791,7 +819,11 @@ class MonzoSync {
       }
       return;
     }
-    if (t.isDeclined || isInternalMove(t, ctx.ownAccounts, ctx.ownUserId)) {
+    // One already in the app is kept up to date even if he has since filed it
+    // under Savings in Monzo.
+    if (t.isDeclined ||
+        (known == null || known.deleted) &&
+            isInternalMove(t, ctx.ownAccounts, ctx.ownUserId)) {
       if (isPotMove(t)) ctx.potMoves.add(t);
       r.skipped++;
       return;
@@ -970,15 +1002,19 @@ class MonzoSync {
 
   Future<String> _categoryFor(MonzoTransaction t, _Context ctx) async {
     final List<LedgerCategory> categories = ctx.categories;
-    if (t.category == "transfers" &&
-        await categoriser.learnedCategoryPk(t.title) == null) {
-      return _transfersCategory(ctx.state, categories);
-    }
     final Set<String> pks = {for (final c in categories) c.pk};
     final Set<String> incomePks = {
       for (final c in categories)
         if (c.income) c.pk
     };
+    if (t.category == "transfers") {
+      // Taught, still there, and not an income category for money out.
+      final String? learned = await categoriser.learnedCategoryPk(t.title);
+      if (!pks.contains(learned) ||
+          t.amountPence < 0 && incomePks.contains(learned)) {
+        return _transfersCategory(ctx.state, categories);
+      }
+    }
     final String? suggested = await categoriser.suggest(
       merchant: t.title,
       monzoCategory: t.category,

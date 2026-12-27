@@ -25,6 +25,9 @@ enum ReviewKind {
 
   /// Not added, because he may have deleted it before the restored backup.
   add,
+
+  /// Was pending, and Monzo no longer lists it.
+  gone,
 }
 
 class SyncReview {
@@ -45,7 +48,7 @@ class SyncReview {
   /// The app transactionPk in question.
   final String? matchedTo;
 
-  /// [ReviewKind.amount] only.
+  /// [ReviewKind.amount] and [ReviewKind.gone] (Monzo's is then 0).
   final int? monzoPence, appPence;
 
   static String _pounds(int? pence) => formatGbp((pence ?? 0).abs() / 100);
@@ -56,12 +59,14 @@ class SyncReview {
         ReviewKind.match => "Same payment",
         ReviewKind.amount => "Use ${_pounds(monzoPence)}",
         ReviewKind.add => "Add it",
+        ReviewKind.gone => "It was cancelled",
       };
   String? get no => switch (kind) {
         ReviewKind.note => null,
         ReviewKind.match => "Separate payment",
         ReviewKind.amount => "Use ${_pounds(appPence)}",
         ReviewKind.add => "Leave it out",
+        ReviewKind.gone => "Keep it",
       };
 
   static const String storeKey = "sync.review";

@@ -152,7 +152,11 @@ class MonzoService {
   // ---------------------------------------------------------------------
 
   Future<MonzoStatus> refreshStatus() async {
-    await SyncReview.load(store); // sets syncReviewsWaiting
+    try {
+      await sync.dropAnswered(); // also sets syncReviewsWaiting
+    } catch (e) {
+      debugPrint("Kerb Monzo: reviews not checked: ${_describe(e)}");
+    }
     final MonzoSyncState state = await MonzoSyncState.load(store);
     MonzoPhase phase;
     if (!await api.hasClientCredentials()) {
