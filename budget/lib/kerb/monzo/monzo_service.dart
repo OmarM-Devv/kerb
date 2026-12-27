@@ -143,6 +143,7 @@ class MonzoService {
   Future<MonzoSyncResult?>? _running;
   bool _polling = false;
   bool _connecting = false; // a login has just come back
+  Uri? _redirect; // the link it came back with
 
   static Future<bool> _launchExternal(Uri url) =>
       launchUrl(url, mode: LaunchMode.externalApplication);
@@ -253,6 +254,9 @@ class MonzoService {
   /// then (in the background) waits for approval in the Monzo app and
   /// imports the full history.
   Future<bool> handleRedirect(Uri uri) async {
+    // iOS hands over the link that opened Kerb twice.
+    if (uri == _redirect) return false;
+    _redirect = uri;
     _connecting = true; // no sync on the old login's terms from here
     try {
       try {
@@ -270,6 +274,7 @@ class MonzoService {
                 ? "Monzo didn't finish the login. Tap Connect to try again."
                 : _loginFailed(e));
         await refreshStatus();
+        _redirect = null; // worth another go
         return false;
       }
       await _syncEnded();
@@ -484,7 +489,10 @@ class MonzoService {
   Future<MonzoBalance?> loadBalance() async {
     final String? accountId = await api.secrets.read(MonzoSecretKeys.accountId);
     if (accountId == null) return null;
-    _balance = await api.getBalance(accountId);
+    final int gen = _generation;
+    final MonzoBalance b = await api.getBalance(accountId);
+    if (gen != _generation) return null; // disconnected meanwhile
+    _balance = b;
     // Kerb: safe to spend never exceeds what's in the account.
     await LastBalance.save(store, _balance!.balancePence, _now());
     kerbBudgetSettingsChanged.value++;
@@ -536,6 +544,8 @@ class MonzoService {
     state.approvedAt = null;
     state.accountLabel = null;
     state.lastError = null;
+    // The next login may be to another account.
+    state.fullHistoryDone = false;
     await state.save(store);
     _say("Disconnected. Tokens and secrets deleted from this phone.");
   }

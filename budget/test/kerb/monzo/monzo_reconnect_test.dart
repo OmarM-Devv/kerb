@@ -152,6 +152,29 @@ void main() {
     expect(service.status.value.message, startsWith('Disconnected'));
   });
 
+  test('iOS handing over the login link twice does no harm', () async {
+    rig.fake.approved = false;
+    await service.connect();
+    final Uri link = Uri.parse('kerb://monzo-auth?code=fake-auth-code'
+        '&state=${launched.last.queryParameters['state']}');
+    await Future.wait(
+        [service.handleRedirect(link), service.handleRedirect(link)]);
+    await service.handleRedirect(link);
+    expect(rig.fake.requestsTo('/oauth2/token'), hasLength(1));
+    await until(MonzoPhase.waitingForApproval);
+    expect(service.status.value.message, startsWith('Approve Kerb'));
+    await service.disconnect();
+  });
+
+  test('disconnecting, then logging in as someone else, reads it all',
+      () async {
+    await service.disconnect();
+    await rig.api.saveClientCredentials(fakeClientId, fakeClientSecret);
+    await logIn();
+    await until(MonzoPhase.connected);
+    expect(firstAsked().year, 2023);
+  });
+
   test('"Sync now" while waiting for approval does not call it a dead login',
       () async {
     rig.fake.approved = false;
