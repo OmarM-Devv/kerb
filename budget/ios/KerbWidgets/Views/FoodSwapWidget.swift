@@ -72,10 +72,13 @@ struct SwapSmall: View {
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(kerb.action)
                 .frame(width: 20)
-              KerbLine(idea.text, 13, .bold, color: kerb.actionInk, lines: 2)
+              VStack(alignment: .leading, spacing: 0) {
+                KerbLine("Could have been", 11, color: kerb.ink2)
+                KerbLine(idea.text, 13, .bold, color: kerb.actionInk, lines: 2)
+              }
               Spacer(minLength: 0)
             }
-            .frame(minHeight: 48)
+            .padding(.top, 6)
           }
           .accessibilityLabel(Text(verbatim: "Could have been \(idea.text)"))
         } else if let kept = state.kept(swap) {
