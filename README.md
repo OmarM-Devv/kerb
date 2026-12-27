@@ -20,6 +20,10 @@ Kerb is a personal iPhone finance app for one person, built on top of Cashew. It
 - **[docs/WIDGETS.md](docs/WIDGETS.md):** add the iPhone widgets.
 - **[docs/SHORTCUTS-SETUP.md](docs/SHORTCUTS-SETUP.md):** set up the Apple Pay "Transaction" automation using the "Log Apple Pay payment" action.
 
+## Versions
+
+Releases are numbered 0.5.0, 0.5.1 and so on while Kerb is being tried out. The first two numbers are in [VERSION](VERSION); the last goes up by itself. Releases before this used Cashew's 5.4.
+
 ## Building
 
 GitHub Actions (`.github/workflows/build.yml`) runs `flutter analyze` and `flutter test` on every push and pull request, and builds `Kerb-unsigned.ipa` on macOS with Flutter 3.24.5. To build it yourself on a Mac: `cd budget && flutter build ios --release --no-codesign`.
