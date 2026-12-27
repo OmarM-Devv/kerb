@@ -14,6 +14,7 @@ import 'package:budget/kerb/payday/kerb_data.dart';
 import 'package:budget/kerb/shortcuts/apple_pay_channel.dart';
 import 'package:budget/kerb/shortcuts/apple_pay_event.dart';
 import 'package:budget/kerb/shortcuts/apple_pay_logger.dart';
+import 'package:budget/kerb/task_lock.dart';
 import 'package:budget/struct/databaseGlobal.dart';
 import 'package:budget/struct/settings.dart';
 import 'package:budget/widgets/globalSnackbar.dart';
@@ -152,10 +153,21 @@ Future<void> kerbHandleApplePayLink(Uri uri) async {
 /// Taps that came by link between restoring a backup and reopening Kerb.
 Future<void> kerbLogDeferredTaps() => kerbApplePayLogger.logDeferred();
 
-/// Logs everything the App Intent queued while Kerb was closed. Runs on app
-/// open and every resume (kerb_startup section 1). Each payment leaves the
-/// queue only once it's saved.
-Future<void> kerbDrainApplePayQueue() async {
+final TaskLock _drainLock = TaskLock();
+bool _listening = false;
+
+/// Logs everything the App Intent queued. Runs on app open and every resume
+/// (kerb_startup section 1), then as each payment comes in while Kerb is
+/// running. Each payment leaves the queue only once it's saved.
+Future<void> kerbDrainApplePayQueue() {
+  if (!_listening) {
+    _listening = true;
+    onApplePayQueued(kerbDrainApplePayQueue);
+  }
+  return _drainLock.run(_drain);
+}
+
+Future<void> _drain() async {
   // The old database is about to be replaced: keep the taps for the new one.
   if (await kerbRestorePending(KerbStore.instance)) return;
   await kerbLogDeferredTaps();
