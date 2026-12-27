@@ -93,6 +93,32 @@ void main() {
     expect(rig.fake.requestsTo('/transactions'), hasLength(1));
   });
 
+  test('out of Savings again in Monzo counts as spending again', () async {
+    final DateTime at = now.subtract(const Duration(hours: 5));
+    for (final String category in ['shopping', 'savings', 'shopping']) {
+      rig.fake.transactions.removeWhere((t) => t['id'] == 'tx_s');
+      rig.fake.addTx(fakeTx('tx_s', at, -8000,
+          merchant: 'Fake Shop', category: category));
+      await rig.sync.run();
+      expect(
+          rig.ledger.transactions.values.single.categoryPk,
+          category == 'savings' ? '0' : MonzoCategoryPk.shopping,
+          reason: category);
+    }
+  });
+
+  test('pay that lands with a tap is never taken for it', () async {
+    final DateTime at = now.subtract(const Duration(hours: 2));
+    rig.ledger.addApplePay(LedgerTransaction(
+        pk: 'tap', name: 'Fake Cafe', amount: -4, date: at, walletPk: 'w',
+        categoryPk: MonzoCategoryPk.shopping));
+    rig.fake.addTx(fakeTx('tx_pay', at.add(const Duration(seconds: 10)),
+        150000, merchant: 'Fake Employer', category: 'income'));
+    await rig.sync.run();
+    expect(rig.ledger.transactions, hasLength(2));
+    expect(rig.ledger.transactions['tap']!.amount, -4);
+  });
+
   test("a tap's guess from last time isn't taken for his choice", () async {
     final DateTime at = now.subtract(const Duration(hours: 2));
     for (final String pk in ['left', 'moved']) {

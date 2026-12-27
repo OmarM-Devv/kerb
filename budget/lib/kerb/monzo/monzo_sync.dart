@@ -612,6 +612,9 @@ class MonzoSync {
     // Kerb's own import, not changed since: it now stands for [r].
     if (untouched) {
       await ledger.relabel(other.pk, r.merchant, r.created.toLocal());
+      if (other.pence != r.pence) {
+        await ledger.updateAmount(other.pk, r.pence / 100);
+      }
     }
     if (!o.unsure && o.linkedApplePay) {
       final String? wallet = (await MonzoSyncState.load(store)).walletPk;
@@ -851,9 +854,11 @@ class MonzoSync {
           t.category != null &&
           known.sourceCategory != null &&
           t.category != known.sourceCategory;
+      final bool saved = known.sourceCategory == "savings";
       known.sourceCategory =
           changed ? t.category : known.sourceCategory ?? t.category;
-      await _aim(known, ctx.state, ctx.categories, changed: changed);
+      await _aim(known, ctx.state, ctx.categories,
+          changed: changed, saved: saved);
       if (ctx.statement) {
         r.skipped++;
         return;
@@ -990,7 +995,8 @@ class MonzoSync {
         if (x.income == c.income &&
             x.name.trim().toLowerCase() == c.name.toLowerCase()) x.pk
     ];
-    String pk = named.contains(c.pk) ? c.pk : named.firstOrNull ?? c.pk;
+    // Kerb's own first: limits and the eating out total go by its key.
+    String pk = has(c.pk) ? c.pk : named.firstOrNull ?? c.pk;
     if (!has(pk)) {
       if (await ledger.categoryDeleted(pk)) {
         if (c.code != "general") {
@@ -1067,7 +1073,7 @@ class MonzoSync {
   /// or logged as a tap, and again when Monzo's category has [changed]. Only
   /// sets [MonzoImportRecord.movingTo]; [_finishMoves] does the rest.
   Future<void> _aim(MonzoImportRecord r, MonzoSyncState state,
-      List<LedgerCategory> categories, {bool changed = false}) async {
+      List<LedgerCategory> categories, {bool changed = false, bool saved = false}) async {
     if (r.deleted ||
         r.typedIn ||
         r.unsure ||
@@ -1089,7 +1095,8 @@ class MonzoSync {
               r.categoryPk == state.transfersCategoryPk);
       return;
     }
-    if (r.categoryPk == _balancing) return; // his own account elsewhere
+    // His own account elsewhere, unless Kerb put it there as savings.
+    if (r.categoryPk == _balancing && !saved) return;
     if (await _taught(r.merchant, r.sourceCategory, r.pence, categories) !=
         null) return;
     final String pk = await _categoryFor(
