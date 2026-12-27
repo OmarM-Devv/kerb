@@ -318,13 +318,15 @@ void main() {
   });
 
   test('never taken for a card payment on an ordinary sync', () async {
+    p.bank.addTx(fakeTx('tx_old', p.now.subtract(const Duration(days: 2)), -1,
+        merchant: 'Fake Shop'));
     await p.run();
     tapIn('A1', 750, '1', p.now);
     await drain();
     p.bank.addTx(fakeTx('tx_card', p.now, -750, merchant: 'Fake Trainers'));
     await p.run();
-    expect(await rows(), hasLength(2));
-    expect(await p.total(), -1500);
+    expect(await rows(), hasLength(3));
+    expect(await p.total(), -1501);
   });
 
   test('how often he types into each category', () async {

@@ -266,11 +266,17 @@ class _Food {
           .map((e) => e.when)
           .reduce((a, b) => a.isBefore(b) ? a : b));
 
-  FoodWeek _week(DateTime now) => FoodWeek(
+  FoodWeek _at(DateTime now) => FoodWeek(
       i.entries, rules, now, i.started, i.targets.day, i.targets.food);
 
+  /// Nothing is dated after today, so these only change with the week or the
+  /// month.
+  FoodWeek _week(DateTime now) => _weeks[
+      '${prepWeek(now, i.targets.day).key} ${now.month}'] ??= _at(now);
+  final Map<String, FoodWeek> _weeks = {};
+
   /// Eating out from the 1st of [day]'s month to the end of [day].
-  int _monthTo(DateTime day) => _soFar[isoDate(day)] ??= _week(
+  int _monthTo(DateTime day) => _soFar[isoDate(day)] ??= _at(
           addDays(day, 1).subtract(const Duration(milliseconds: 1)))
       .monthSpent;
   int _month(DateTime m) => _monthTo(DateTime(m.year, m.month + 1, 0));
