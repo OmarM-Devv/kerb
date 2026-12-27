@@ -1,6 +1,7 @@
 // Kerb: per-category caps (weekly / monthly / pay period) with progress and
 // 80% / 100% alerts. The list and editor are CapsBody.
 import 'package:budget/kerb/caps/caps_body.dart';
+import 'package:budget/kerb/caps/notifications_off.dart';
 import 'package:budget/kerb/payday/db_sources.dart';
 import 'package:budget/widgets/framework/pageFramework.dart';
 import 'package:budget/widgets/notificationsSettings.dart';
@@ -15,6 +16,7 @@ class CapsPage extends StatelessWidget {
       title: "Category caps",
       dragDownToDismiss: true,
       listWidgets: [
+        const NotificationsOffNote(),
         CapsBody(
           txns: const DbKerbSources(),
           categories: const DbKerbSources(),

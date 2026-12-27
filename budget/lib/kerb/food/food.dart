@@ -71,6 +71,9 @@ bool brandMatch(String key) =>
     wholeBrands.contains(key) ||
     brands.any((brand) => ' $key '.contains(' $brand '));
 
+/// Stands in for a category, as food out spans several.
+const foodOutPk = 'kerb.foodOut';
+
 class FoodRules {
   FoodRules(this.tags, [this.learned = const {}]);
   final Set<String> tags;
@@ -195,7 +198,7 @@ class FoodWeek {
   int get kept => baseline - monthSpent;
   CapStatus get status => CapStatus(
       cap: CategoryCap(
-          categoryPk: 'kerb.foodOut',
+          categoryPk: foodOutPk,
           limit: limit / 100,
           period: CapPeriod.weekly),
       range: week,

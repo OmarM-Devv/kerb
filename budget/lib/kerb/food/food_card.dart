@@ -1,4 +1,5 @@
 import 'package:budget/kerb/caps/caps_math.dart';
+import 'package:budget/kerb/caps/notifications_off.dart';
 import 'package:budget/kerb/food/food.dart';
 import 'package:budget/kerb/food/food_app.dart';
 import 'package:budget/kerb/home/home_parts.dart';
@@ -37,7 +38,9 @@ class FoodPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Scaffold(
       appBar: AppBar(title: const Text('Food out this week')),
-      body: const SafeArea(child: SingleChildScrollView(child: FoodCard())));
+      body: const SafeArea(
+          child: SingleChildScrollView(
+              child: Column(children: [NotificationsOffNote(), FoodCard()]))));
 }
 
 class FoodCard extends StatelessWidget {

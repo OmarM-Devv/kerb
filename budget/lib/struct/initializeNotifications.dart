@@ -1,7 +1,8 @@
 import 'package:budget/database/tables.dart';
 import 'package:budget/functions.dart';
+import 'package:budget/kerb/caps/caps_page.dart'; // Kerb: limit alerts.
+import 'package:budget/kerb/food/food_card.dart'; // Kerb: food-out alerts.
 import 'package:budget/kerb/savings/savings_page.dart'; // Kerb: payday details.
-import 'package:budget/main.dart' show pageNavigationFrameworkKey;
 import 'package:budget/pages/addTransactionPage.dart';
 import 'package:budget/pages/upcomingOverdueTransactionsPage.dart';
 import 'package:budget/struct/databaseGlobal.dart';
@@ -65,21 +66,24 @@ runNotificationPayLoadsNoContext() {
   runNotificationPayLoads(navigatorKey.currentContext);
 }
 
+// Kerb: the page for one of Kerb's own notifications, null for Cashew's.
+Widget? kerbNotificationPage(String payload) => switch (payload) {
+      'kerbPrep' || 'kerbFood' => const FoodPage(),
+      'kerbCaps' => const CapsPage(),
+      _ => payload.startsWith('kerbPayday/')
+          ? SavingsPage(reminder: payload.split('/').last)
+          : null,
+    };
+
 Future<bool> runNotificationPayLoads(context) async {
   // Kerb: keep payloads out of logs.
   if (kIsWeb) return false;
   if (notificationPayload == null) return false;
-  if (notificationPayload!.startsWith('kerbPayday/')) {
-    final key = notificationPayload!.split('/').last;
+  // Kerb: open what the notification was about, over whatever is showing.
+  if (kerbNotificationPage(notificationPayload!) case final Widget page) {
     notificationPayload = null;
-    navigatorKey.currentState?.push(MaterialPageRoute<void>(
-        builder: (_) => SavingsPage(reminder: key)));
-    return true;
-  }
-  // Kerb: return to the food card on a meal-prep reminder.
-  if (notificationPayload == 'kerbPrep' || notificationPayload == 'kerbCaps') {
-    notificationPayload = null;
-    pageNavigationFrameworkKey.currentState?.changePage(0);
+    navigatorKey.currentState
+        ?.push(MaterialPageRoute<void>(builder: (_) => page));
     return true;
   }
   if (notificationPayload == "addTransaction") {
