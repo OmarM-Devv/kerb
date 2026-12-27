@@ -1,0 +1,62 @@
+{
+  "amounts": [
+    ["£3.40", 340], ["3.40", 340], ["3,40", 340], ["£3", 300], ["3.4", 340], [".5", 50],
+    ["GBP 3.40", 340], ["3.40 gbp", 340], ["3.40 pounds", 340], ["-£3.40", 340], ["(3.40)", 340],
+    ["£\u00a03.40", 340], ["£\u202f3.40", 340], ["£1,234.56", 123456], ["1.234,56", 123456],
+    ["1\u202f234,56", 123456], ["1,234", 123400], ["1.234.567", 123456700], ["£0.29", 29],
+    ["€12.50", "foreign"], ["12,50\u00a0€", "foreign"], ["US$5.00", "foreign"], ["$5", "foreign"],
+    ["12 EUR", "foreign"], ["CHF 12.00", "foreign"], ["zł 20", "foreign"], ["¥500", "foreign"],
+    ["", null], ["£", null], ["£0.00", null], ["£0.001", null], ["lots", null], ["about 5", null],
+    ["12,3456", null], ["3.", null], ["1e5", null]
+  ],
+  "merchants": [
+    ["SQ *COSTA COFFEE #1234 LONDON", "costa coffee"], ["SumUp * Fake Cafe", "fake cafe"],
+    ["McDonald's", "mcdonald s"], ["McDonald’s", "mcdonald s"], ["Uber   *Eats", "uber eats"],
+    ["The Fake Store Ltd", "fake"], ["Caffè Nero", "caff nero"], ["Fake & Sons 24", "fake sons"],
+    ["LS Fake Bakery", "ls fake bakery"], ["Store24", "store24"], ["Unknown merchant", ""],
+    ["  ", ""], ["42", ""], ["🍕 Fake Pizza", "fake pizza"], ["PRET\nA MANGER", "pret a manger"]
+  ],
+  "weeks": [
+    ["2026-03-29T00:00:00", 7, "2026-03-29"], ["2026-03-29T10:00:00", 7, "2026-03-29"],
+    ["2026-03-29T23:59:59", 1, "2026-03-23"], ["2026-03-30T00:00:00", 1, "2026-03-30"],
+    ["2026-04-04T23:30:00", 7, "2026-03-29"], ["2026-10-25T01:30:00", 7, "2026-10-25"],
+    ["2026-10-25T23:30:00", 1, "2026-10-19"], ["2026-10-31T23:30:00", 7, "2026-10-25"],
+    ["2026-01-01T09:00:00", 2, "2025-12-30"], ["2028-03-01T09:00:00", 2, "2028-02-29"],
+    ["2026-06-13T00:30:00", 6, "2026-06-13"], ["2026-06-12T23:30:00", 6, "2026-06-06"]
+  ],
+  "messages": [
+    {"why": "adds the tap to this week's total",
+     "week": "2026-07-05", "spent": 1080, "now": "2026-07-08T12:00:00Z",
+     "queue": [["Greggs", "£8.40", "2026-07-08T12:00:00Z"]],
+     "says": "£8.40 at Greggs. That’s £19.20 of your £25.00 food-out week. £5.80 left."},
+    {"why": "Kerb not opened since last week: that total doesn't count",
+     "week": "2026-06-28", "spent": 2400, "now": "2026-07-08T12:00:00Z",
+     "queue": [["Greggs", "£8.40", "2026-07-08T12:00:00Z"]],
+     "says": "£8.40 at Greggs. That’s £8.40 of your £25.00 food-out week. £16.60 left."},
+    {"why": "taps still waiting count, except last week's and a repeat delivery",
+     "week": "2026-07-05", "spent": 1000, "now": "2026-07-08T12:00:00Z",
+     "queue": [["Greggs", "£3.00", "2026-07-04T22:59:59Z"], ["Fake Cafe", "£4.00", "2026-07-04T23:00:00Z"],
+               ["Fake Market", "£30.00", "2026-07-06T12:00:00Z"], ["Greggs", "€9.00", "2026-07-06T12:00:00Z"],
+               ["Greggs", "£8.40", "2026-07-08T11:59:00Z"], ["Greggs", "£8.40", "2026-07-08T12:00:00Z"]],
+     "says": "£8.40 at Greggs. That’s £22.40 of your £25.00 food-out week. £2.60 left."},
+    {"why": "over the limit",
+     "week": "2026-07-05", "spent": 2070, "now": "2026-07-08T12:00:00Z",
+     "queue": [["McDonald’s", "8,40", "2026-07-08T12:00:00Z"]],
+     "says": "£8.40 at McDonald’s. Over your food-out limit by £4.10 this week. Meal prep’s waiting at home."},
+    {"why": "not food out", "week": "2026-07-05", "spent": 0, "now": "2026-07-08T12:00:00Z",
+     "queue": [["Fake Market", "3,40", "2026-07-08T12:00:00Z"]],
+     "says": "Logged £3.40 at Fake Market in Kerb"},
+    {"why": "no merchant", "week": "2026-07-05", "spent": 0, "now": "2026-07-08T12:00:00Z",
+     "queue": [["", "£3.40", "2026-07-08T12:00:00Z"]],
+     "says": "Logged £3.40 in Kerb"},
+    {"why": "never opened, so no snapshot", "now": "2026-07-08T12:00:00Z",
+     "queue": [["Greggs", "£3.40", "2026-07-08T12:00:00Z"]],
+     "says": "Logged £3.40 at Greggs in Kerb"},
+    {"why": "Dart won't log this", "week": "2026-07-05", "spent": 0, "now": "2026-07-08T12:00:00Z",
+     "queue": [["Greggs", "12 EUR", "2026-07-08T12:00:00Z"]],
+     "says": "12 EUR at Greggs isn’t in pounds, so Kerb hasn’t logged it"},
+    {"why": "nor this", "week": "2026-07-05", "spent": 0, "now": "2026-07-08T12:00:00Z",
+     "queue": [["Greggs", "", "2026-07-08T12:00:00Z"]],
+     "says": "Kerb couldn’t read the amount at Greggs, so it hasn’t logged it"}
+  ]
+}

@@ -15,14 +15,20 @@ enum KerbApplePayQueue {
   static let defaultsKey = "kerb.pendingApplePay"
   private static let lock = NSLock()
 
-  /// Appends one entry. Safe to call from any thread.
-  static func append(_ entry: [String: String]) -> String? {
+  /// Set by AppDelegate: tells a running Kerb to log the payment now.
+  static var onQueued: (() -> Void)?
+
+  /// Appends one entry and returns what the action should say. Safe to call
+  /// from any thread.
+  static func append(_ entry: [String: String]) -> String {
     lock.lock()
     defer { lock.unlock() }
     var entries = readLocked()
     entries.append(entry)
     writeLocked(entries)
-    return nudge(entry, entries)
+    // Async, so it never runs inside the lock.
+    DispatchQueue.main.async { onQueued?() }
+    return message(entry, entries)
   }
 
   // Kerb: the persisted total covers ledger entries only. Add undrained
@@ -35,36 +41,99 @@ enum KerbApplePayQueue {
     UserDefaults.standard.set(snapshot, forKey: foodKey)
   }
 
-  private static func normalise(_ merchant: String) -> String {
+  // normalise, isForeign, pence and weekStart must give the same answers as
+  // normaliseMerchant, isForeignAmount, parseApplePayAmount and prepWeek in
+  // Dart. test/kerb/shortcuts/swift_parity_test.dart checks both sides.
+
+  private static func hit(_ s: String, _ pattern: String) -> Bool {
+    s.range(of: pattern, options: .regularExpression) != nil
+  }
+
+  private static func strip(_ s: String, _ pattern: String, _ with: String = "") -> String {
+    s.replacingOccurrences(of: pattern, with: with, options: .regularExpression)
+  }
+
+  static func normalise(_ merchant: String) -> String {
     var value = merchant.lowercased()
     for pattern in [#"^(sq|sumup|zettle|izettle|sp|pp|paypal|tst|ls)\s*\*\s*"#,
                     #"[^a-z0-9 ]"#, #"\b(ltd|limited|plc|uk|gb|london|store|stores|the)\b"#,
                     #"\b\d+\b"#, #"\s+"#] {
-      value = value.replacingOccurrences(of: pattern, with: " ", options: .regularExpression)
+      value = strip(value, pattern, " ")
     }
-    return value.trimmingCharacters(in: .whitespaces)
+    value = value.trimmingCharacters(in: .whitespaces)
+    return value == "unknown merchant" ? "" : value
   }
 
-  private static func pence(_ raw: String) -> Int? {
-    var value = raw.lowercased().replacingOccurrences(of: "gbp", with: "")
-      .replacingOccurrences(of: #"[\s£()+−-]"#, with: "", options: .regularExpression)
-    if value.contains(",") {
-      if value.range(of: #",\d{1,2}$"#, options: .regularExpression) != nil {
-        value = value.replacingOccurrences(of: ".", with: "").replacingOccurrences(of: ",", with: ".")
+  /// A readable amount that isn't in pounds: "€12.50", "US$5", "12 EUR".
+  static func isForeign(_ raw: String) -> Bool {
+    let rest = strip(strip(raw, "(?i)gbp|pounds?|sterling|£"),
+                     #"[\d.,\s'’()+\-−\u200e\u200f]"#)
+    return hit(raw, #"\d"#) && hit(rest, #"^(\p{L}{0,3}\p{Sc}\p{L}{0,3}|\p{L}{2,3})$"#)
+  }
+
+  /// Nil when the amount can't be read, is zero or isn't in pounds.
+  static func pence(_ raw: String) -> Int? {
+    if isForeign(raw) { return nil }
+    var s = strip(strip(raw, "(?i)gbp|pounds?|sterling"), #"[£$€\s'()+\-−]"#)
+    guard hit(s, "^[0-9.,]+$") else { return nil }
+    if let dot = s.lastIndex(of: "."), let comma = s.lastIndex(of: ",") {
+      // The last one is the decimal separator.
+      s = dot > comma ? strip(s, ",") : strip(strip(s, #"\."#), ",", ".")
+    } else if s.contains(",") {
+      if hit(s, #"^\d{1,3}(,\d{3})+$"#) {
+        s = strip(s, ",")
+      } else if hit(s, #"^\d*,\d{1,2}$"#) {
+        s = strip(s, ",", ".")
       } else {
-        value = value.replacingOccurrences(of: ",", with: "")
+        return nil
+      }
+    } else if s.contains(".") {
+      if hit(s, #"^\d{1,3}(\.\d{3}){2,}$"#) {
+        s = strip(s, #"\."#)
+      } else if !hit(s, #"^\d*\.\d+$"#) {
+        return nil
       }
     }
-    guard let number = Double(value), number > 0, number < 100000000 else { return nil }
-    return Int((number * 100).rounded())
+    guard let number = Double(s), number < 1_000_000_000 else { return nil }
+    let pence = Int((number * 100).rounded())
+    return pence > 0 ? pence : nil
   }
 
-  private static func nudge(_ entry: [String: String], _ entries: [[String: String]]) -> String? {
+  /// Midnight starting the food-out week that holds [now], and its date.
+  /// [day] is 1 (Monday) to 7, as in Dart.
+  static func weekStart(_ now: Date, day: Int) -> (date: Date, key: String)? {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = .current
+    let today = calendar.startOfDay(for: now)
+    let isoDay = (calendar.component(.weekday, from: today) + 5) % 7 + 1
+    guard let start = calendar.date(byAdding: .day, value: -((isoDay - day + 7) % 7), to: today) else { return nil }
+    let d = calendar.dateComponents([.year, .month, .day], from: start)
+    return (start, String(format: "%04d-%02d-%02d", d.year!, d.month!, d.day!))
+  }
+
+  private static func money(_ n: Int) -> String { String(format: "£%.2f", Double(n) / 100) }
+
+  /// What the action says about [entry], the newest of [entries].
+  static func message(_ entry: [String: String], _ entries: [[String: String]],
+                      now: Date = Date()) -> String {
+    let merchant = entry["merchant"] ?? "", raw = entry["amount"] ?? ""
+    let place = merchant.isEmpty ? "" : " at \(merchant)"
+    if isForeign(raw) {
+      return "\(raw)\(place) isn’t in pounds, so Kerb hasn’t logged it"
+    }
+    guard let price = pence(raw) else {
+      return "Kerb couldn’t read the amount\(place), so it hasn’t logged it"
+    }
+    return nudge(merchant, price, entries, now) ?? "Logged \(money(price))\(place) in Kerb"
+  }
+
+  private static func nudge(_ merchant: String, _ price: Int, _ entries: [[String: String]],
+                            _ now: Date) -> String? {
     guard let snap = UserDefaults.standard.dictionary(forKey: foodKey),
           let day = snap["day"] as? Int, (1...7).contains(day),
           let cap = snap["cap"] as? Int, let spent = snap["spent"] as? Int,
           let brands = snap["brands"] as? [String], let names = snap["names"] as? [String],
-          let merchant = entry["merchant"], let price = pence(entry["amount"] ?? "") else { return nil }
+          let week = weekStart(now, day: day) else { return nil }
 
     func matches(_ key: String) -> Bool {
       if key.isEmpty { return false }
@@ -72,20 +141,12 @@ enum KerbApplePayQueue {
     }
     guard matches(normalise(merchant)) else { return nil }
 
-    var calendar = Calendar(identifier: .gregorian)
-    calendar.timeZone = .current
-    let today = calendar.startOfDay(for: Date())
-    let isoDay = (calendar.component(.weekday, from: today) + 5) % 7 + 1
-    guard let start = calendar.date(byAdding: .day, value: -((isoDay - day + 7) % 7), to: today) else { return nil }
-    let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.calendar = calendar
-    formatter.dateFormat = "yyyy-MM-dd"
-    var total = (snap["start"] as? String) == formatter.string(from: start) ? spent : 0
+    // A snapshot from an earlier week says nothing about this one.
+    var total = (snap["start"] as? String) == week.key ? spent : 0
     let iso = ISO8601DateFormatter()
     var recent = [String: Date]()
     for item in entries {
-      guard let time = iso.date(from: item["timestamp"] ?? ""), time >= start,
+      guard let time = iso.date(from: item["timestamp"] ?? ""), time >= week.date,
             let cost = pence(item["amount"] ?? "") else { continue }
       let key = normalise(item["merchant"] ?? "")
       guard matches(key) else { continue }
@@ -94,7 +155,6 @@ enum KerbApplePayQueue {
       recent[id] = time
       total += cost
     }
-    func money(_ n: Int) -> String { String(format: "£%.2f", Double(n) / 100) }
     let paid = "\(money(price)) at \(merchant)."
     if total > cap {
       return "\(paid) Over your food-out limit by \(money(total - cap)) this week. Meal prep’s waiting at home."
@@ -174,7 +234,7 @@ enum KerbApplePayQueue {
 struct LogApplePayIntent: AppIntent {
   static var title: LocalizedStringResource = "Log Apple Pay payment"
   static var description = IntentDescription(
-    "Records an Apple Pay payment in Kerb without opening the app. Kerb adds it as a transaction the next time it is opened."
+    "Records an Apple Pay payment in Kerb without opening the app. Kerb adds it as a transaction the next time you open it."
   )
   static var openAppWhenRun: Bool = false
 
@@ -208,34 +268,7 @@ struct LogApplePayIntent: AppIntent {
     if !trimmedCard.isEmpty {
       entry["card"] = trimmedCard
     }
-    if let message = KerbApplePayQueue.append(entry) {
-      return .result(dialog: "\(message)")
-    }
-
-    let place = trimmedMerchant.isEmpty ? "" : " at \(trimmedMerchant)"
-    if Self.isForeign(trimmedAmount) {
-      return .result(dialog: "\(trimmedAmount)\(place) isn't in pounds, so Kerb hasn't logged it")
-    }
-    let shownAmount = Self.displayAmount(trimmedAmount)
-    return .result(dialog: "Logged \(shownAmount)\(place) in Kerb")
-  }
-
-  /// Any currency symbol other than £. Kerb leaves these to Monzo sync.
-  private static func isForeign(_ raw: String) -> Bool {
-    raw.unicodeScalars.contains {
-      $0 != "£" && $0.properties.generalCategory == .currencySymbol
-    }
-  }
-
-  /// Plain numbers ("3.4", "3.40") are shown as pounds; text that already has
-  /// a currency symbol is shown as-is.
-  private static func displayAmount(_ raw: String) -> String {
-    if raw.isEmpty { return "a payment" }
-    let normalised = raw.replacingOccurrences(of: ",", with: "")
-    if let value = Double(normalised) {
-      return String(format: "£%.2f", abs(value))
-    }
-    return raw
+    return .result(dialog: "\(KerbApplePayQueue.append(entry))")
   }
 }
 
