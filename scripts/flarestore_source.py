@@ -14,7 +14,7 @@ run = os.environ["RUN_NUMBER"]
 version = os.environ["KERB_VERSION"]
 date = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 notes = (root / "docs" / "whats-new.txt").read_text(encoding="utf-8").strip()
-url = f"https://github.com/{repo}/releases/download/v{version}/Kerb-unsigned.ipa"
+url = f"https://github.com/{repo}/releases/download/kerb-build-{run}/Kerb-unsigned.ipa"
 size = (root / "budget" / "Kerb-unsigned.ipa").stat().st_size
 icon = f"https://raw.githubusercontent.com/{repo}/main/budget/assets/icon/kerb-logo.png"
 tint = "#1F6F5E"

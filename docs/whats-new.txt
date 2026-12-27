@@ -4,4 +4,3 @@ Categories now have Monzo's names, and their totals match Monzo's. A Shopping li
 Kerb sorts needs and wants for you, and only asks about bigger payments it can't place.
 Far fewer settings, each saying what it does. Adding a purchase takes fewer taps.
 Many fixes, including rent day, refunds, reconnecting Monzo and restoring backups.
-Kerb now has its own version numbers, starting at 0.5. The old 5.4 was the app it is built on.

@@ -17,6 +17,9 @@ permissions:
 
 env:
   FLUTTER_VERSION: "3.24.5"
+  # Every build has its own version: FlareStore only offers an update when the
+  # version goes up.
+  KERB_VERSION: "5.4.${{ github.run_number }}"
 
 jobs:
   test:
@@ -66,13 +69,6 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
-
-      # FlareStore only offers an update when the version goes up, so each
-      # release takes the next one: see scripts/next_version.sh.
-      - name: Version
-        run: |
-          KERB_VERSION="$(../scripts/next_version.sh)"
-          echo "KERB_VERSION=$KERB_VERSION" | tee -a "$GITHUB_ENV"
 
       - name: Toolchain versions
         run: |
@@ -167,8 +163,8 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      # Every push to main publishes a release tagged v<version> and
-      # marks it latest, so this link always serves the newest build:
+      # Every push to main publishes a release tagged kerb-build-<run number>
+      # and marks it latest, so this link always serves the newest build:
       # https://github.com/<owner>/<repo>/releases/latest/download/Kerb-unsigned.ipa
       - name: Publish GitHub Release (main only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -177,10 +173,10 @@ jobs:
           RUN_NUMBER: ${{ github.run_number }}
         run: |
           VERSION_NAME="$KERB_VERSION"
-          TAG="v${KERB_VERSION}"
+          TAG="kerb-build-${RUN_NUMBER}"
           SHORT_SHA="${GITHUB_SHA::7}"
           {
-            echo "Kerb ${VERSION_NAME}, unsigned (build ${RUN_NUMBER}, commit ${SHORT_SHA})."
+            echo "Unsigned Kerb build ${RUN_NUMBER} (version ${VERSION_NAME}) from commit ${SHORT_SHA}."
             echo
             cat ../docs/whats-new.txt
             echo
@@ -190,7 +186,7 @@ jobs:
           gh release create "$TAG" Kerb-unsigned.ipa \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
-            --title "Kerb ${VERSION_NAME}" \
+            --title "Kerb ${VERSION_NAME} (build ${RUN_NUMBER})" \
             --notes-file release-notes.md \
             --latest
 
