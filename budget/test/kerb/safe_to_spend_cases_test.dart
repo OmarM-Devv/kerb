@@ -118,6 +118,41 @@ void main() {
       expect(await on(d(2027, 1, 28)), isNull);
     });
 
+    test('an old balance still limits this pay period, not the next', () async {
+      final store = InMemoryKerbStore();
+      await PaydayStore(store).save(pay);
+      Future<double> on(DateTime now, {required DateTime read}) async {
+        final period = currentPayPeriod(pay, now);
+        await store.setJson(
+            reserveKey, reserveJson(period, held: 0, savings: 0));
+        await LastBalance.save(store, 10000, read);
+        final s = await loadSafeToSpend(
+            store: store, txns: InMemoryKerbData(), now: now);
+        return s!.balance ?? s.remaining;
+      }
+
+      // £100 left on 10 Feb, and Monzo can't be reached from then on.
+      final read = d(2027, 2, 10);
+      expect(await on(d(2027, 2, 11), read: read), 100);
+      expect(await on(d(2027, 2, 13), read: read), 100);
+      expect(await on(d(2027, 2, 25), read: read), 100);
+      // New pay has come in since.
+      expect(await on(d(2027, 2, 28), read: read), 2000);
+      // Read on payday, maybe before the pay landed.
+      expect(await on(d(2027, 1, 31), read: d(2027, 1, 28)), 2000);
+    });
+
+    test('bills that left today only count for today', () async {
+      final store = InMemoryKerbStore();
+      final now = d(2027, 2, 1), period = currentPayPeriod(pay, now);
+      await store.setJson(reserveKey,
+          reserveJson(period, held: 0, savings: 0, billsToday: 500, day: now));
+      Future<int> on(DateTime x) async =>
+          (await readBalanceNotes(store, x, x)).billsToday;
+      expect(await on(now), 500);
+      expect(await on(d(2027, 2, 2)), 0);
+    });
+
     test('rent Kerb spotted itself stays held when it is late', () {
       List<Entry> rows(int first, int last) => [
             for (int m = first; m <= last; m++)
@@ -205,7 +240,168 @@ void main() {
     });
   });
 
+  group('the same figure everywhere, every day', () {
+    // Paid £2,000 on 28 Jan. £150 spent, and £100 back from another shop for
+    // something bought there before.
+    List<KerbTxn> withReturn(DateTime bought) => [
+          paid(d(2027, 1, 28)),
+          tx(bought, 'Fake Shop', -100),
+          tx(d(2027, 1, 29), 'Fake Other', -150),
+          tx(d(2027, 1, 29), 'Fake Shop', 100),
+        ];
+    SafeToSpend on(DateTime now, List<KerbTxn> txns, DateRange loaded) =>
+        computeSafeToSpend(
+            pay, txns.where((t) => loaded.contains(t.date)), now);
+
+    // Home loads whole calendar months, the Apple Pay message only the pay
+    // period, so a purchase from 5 Jan counted for one and not the other, and
+    // stopped counting on 1 Feb.
+    test('a refund counts the same however much history is loaded', () {
+      for (final bought in [d(2027, 1, 5), d(2027, 1, 20)]) {
+        final txns = withReturn(bought);
+        for (final now in [d(2027, 1, 31), d(2027, 2, 1), d(2027, 2, 20)]) {
+          final period = budgetFetchRange(pay, now);
+          final month = DateRange(d(now.year, now.month, 1), period.end);
+          final year = DateRange(d(2026, 6, 1), period.end);
+          for (final loaded in [period, period.union(month), year]) {
+            expect(on(now, txns, loaded).spent, 50, reason: '$bought $now');
+          }
+        }
+      }
+      // Too long ago to be a return of that.
+      final old = withReturn(d(2026, 12, 1));
+      expect(on(d(2027, 2, 1), old, DateRange(d(2026, 6, 1), d(2027, 4, 1)))
+          .spent, 150);
+    });
+
+    test('a purchase refunded last period is not refunded again', () {
+      final txns = [
+        ...withReturn(d(2027, 1, 20)),
+        tx(d(2027, 1, 22), 'Fake Shop', 100),
+      ];
+      final now = d(2027, 2, 1);
+      expect(on(now, txns, budgetFetchRange(pay, now)).spent, 150);
+    });
+
+    test('tomorrow\'s figure, if nothing more is spent', () {
+      final now = d(2027, 2, 22);
+      SafeToSpend at(DateTime now, int pounds) => computeSafeToSpend(
+          pay, [paid(d(2027, 1, 28)), tx(d(2027, 2, 1), 'Fake Shop', -1900)],
+          now, balance: LastBalance(pence: pounds * 100, at: now.toUtc()));
+      for (final pounds in [500, 30]) {
+        final s = at(now, pounds);
+        for (int i = 0; i < 4; i++) {
+          final day = addDays(now, i);
+          expect(s.safeToSpendOn(day), at(day, pounds).safeToSpendToday);
+        }
+        expect(s.safeToSpendOn(d(2027, 2, 25)), pounds == 30 ? 30 : 100);
+        // Payday, and yesterday.
+        expect(s.safeToSpendOn(d(2027, 2, 26)), isNull);
+        expect(s.safeToSpendOn(d(2027, 2, 21)), isNull);
+      }
+    });
+  });
+
+  // Rent leaves on the working day it's due or the next, as in real life.
+  // Whatever the payday, the money left for everything else must not change
+  // when a bill leaves, or be out by a month's rent around payday.
+  group('every day of a year adds up', () {
+    final rules = {
+      '28th': pay,
+      '1st': pay.copyWith(dayOfMonth: 1),
+      '15th': pay.copyWith(dayOfMonth: 15),
+      'last working day': pay.copyWith(rule: PaydayRule.lastWorkingDay),
+      'every 4 weeks': pay.copyWith(
+          rule: PaydayRule.fourWeekly, anchorDate: d(2026, 6, 5)),
+    };
+    for (final rule in rules.entries) {
+      for (final listed in [true, false]) {
+        test('paid ${rule.key}, rent ${listed ? 'listed' : 'spotted'}', () {
+          final s = rule.value;
+          for (final day in [1, 14, 28, 31]) {
+            final bill = rent(day: day);
+            final dues =
+                occurrences(bill, DateRange(d(2026, 6, 1), d(2028, 1, 1)));
+            for (DateTime now = d(2026, 12, 1);
+                now.isBefore(d(2027, 11, 20));
+                now = addDays(now, 3)) {
+              final gone = [
+                for (final due in dues)
+                  if (!workingDayOnOrAfter(due).isAfter(now))
+                    workingDayOnOrAfter(due)
+              ];
+              final txns = [
+                for (final at in gone) tx(at, 'Fake Landlord', -800)
+              ];
+              final period = budgetPayPeriod(s, txns, now);
+              final f = Forecast(s, const [], 0, [
+                for (final at in gone)
+                  Entry(at, 'Fake Landlord', 'Bills', -80000, source: 'bills')
+              ], FoodRules({}), now.add(const Duration(hours: 12)), {},
+                  payPeriod: period,
+                  listed: BillPlan([if (listed) bill], txns, period, now));
+              // Pay, plus what last period kept for rent due on a weekend
+              // just before payday, less rent that has left.
+              int count(bool Function(DateTime due) test) =>
+                  dues.where(test).length * 80000;
+              final kept = count((x) =>
+                  x.isBefore(period.start) &&
+                  !workingDayOnOrAfter(x).isBefore(period.start));
+              final balance = 200000 +
+                  kept -
+                  count((x) =>
+                      gone.contains(workingDayOnOrAfter(x)) &&
+                      period.contains(workingDayOnOrAfter(x)));
+              final safe = computeSafeToSpend(s, txns, now,
+                  heldPence: f.extraHeld,
+                  balance: LastBalance(
+                      pence: balance,
+                      at: now.add(const Duration(hours: 12)).toUtc(),
+                      carried: f.carried,
+                      billsToday: f.paidToday));
+              final want = 200000 - count(period.contains);
+              final why = 'rent on $day, $now';
+              final planned = f.current.savings;
+              expect((safe.remaining * 100).round() + planned, want,
+                  reason: why);
+              expect((safe.balance! * 100).round() + planned, want,
+                  reason: why);
+              expect(safe.spentToday, 0, reason: why);
+            }
+          }
+        });
+      }
+    }
+  });
+
   group('not too little', () {
+    test('a weekly shop at a steady price is not a monthly bill', () {
+      List<Entry> every(int days, String name, int pence) => [
+            for (DateTime x = d(2026, 9, 1);
+                x.isBefore(d(2027, 1, 29));
+                x = addDays(x, days))
+              Entry(x, name, 'Groceries', -pence, source: 'groceries')
+          ];
+      Forecast on(List<Entry> rows) => Forecast(
+          pay, const [], 0, rows, FoodRules({}), d(2027, 1, 29), {});
+      for (final shop in [
+        every(7, 'Fake Grocer', 4000),
+        every(1, 'Fake Cafe', 350)
+      ]) {
+        expect(on(shop).expecting, isEmpty);
+        expect(on(shop).current.subscriptions, 0);
+        expect(on(shop).current.everyday, greaterThan(9000));
+      }
+      // A subscription is still found among other things bought there.
+      final f = on([
+        for (int m = 9; m <= 13; m++)
+          Entry(d(2026, m, 5), 'Fake Prime', 'Shopping', -899),
+        Entry(d(2026, 12, 9), 'Fake Prime', 'Shopping', -2500),
+        Entry(d(2026, 12, 19), 'Fake Prime', 'Shopping', -4200),
+      ]);
+      expect(f.current.subscriptions, 899);
+    });
+
     test('a rent rise only counts from this pay period', () {
       final txns = [...rentSince(d(2026, 12, 20)), december];
       final now = d(2026, 12, 27);

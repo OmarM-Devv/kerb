@@ -353,7 +353,7 @@ class BillPlan {
       return d.due.isBefore(period.start) &&
           !d.payments.any((t) => period.contains(t.date));
     });
-    dues.sort((a, b) => a.due.compareTo(b.due));
+    _byDate(dues);
     return BillPlan._(bills, dateOnly(now), period, dues);
   }
 
@@ -373,6 +373,12 @@ class BillPlan {
   /// What these bills take out of this period's pay, paid or not.
   late final int cyclePence =
       dues.fold(0, (n, d) => n + (d.paid ? _paidNow(d) : d.pence));
+
+  /// The part of it that left the account today.
+  late final int paidTodayPence = dues
+      .expand((d) => d.payments)
+      .where((t) => isSameDay(_day(t), today))
+      .fold(0, (n, t) => n - t.pence);
 
   /// The part of it that last period's pay was already held back for: due on a
   /// weekend or holiday before payday, so leaving on or after it.
@@ -409,17 +415,21 @@ class BillPlan {
   }
 
   /// Null when [availablePence] (account balance less money set aside)
-  /// covers every unpaid bill.
-  Shortfall? shortfall(int availablePence) {
-    if (unpaid.isEmpty || availablePence >= unpaidPence) return null;
+  /// covers every unpaid bill, and [spotted]: the ones Kerb expects itself.
+  Shortfall? shortfall(int availablePence, {List<BillDue> spotted = const []}) {
+    final List<BillDue> held = _byDate([...unpaid, ...spotted]);
     int left = availablePence;
-    for (final BillDue d in unpaid) {
+    BillDue? first;
+    for (final BillDue d in held) {
       left -= d.pence;
-      if (left < 0) return Shortfall(unpaidPence - availablePence, d);
+      if (left < 0) first ??= d;
     }
-    return null;
+    return first == null ? null : Shortfall(-left, first);
   }
 }
+
+List<BillDue> _byDate(List<BillDue> dues) =>
+    dues..sort((a, b) => a.due.compareTo(b.due));
 
 class Shortfall {
   const Shortfall(this.pence, this.first);

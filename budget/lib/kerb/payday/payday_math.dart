@@ -467,7 +467,8 @@ class SafeToSpend {
   /// Spending so far this period less refunds (positive pounds).
   final double spent;
 
-  /// Spending today, included in [spent]. Negative when refunds that came
+  /// Spending today, included in [spent], without bills that left today: they
+  /// were never part of the daily allowance. Negative when refunds that came
   /// in today are more than today's spending.
   final double spentToday;
 
@@ -505,6 +506,16 @@ class SafeToSpend {
   double get safeToSpendToday =>
       limitedByBalance ? balancePerDay! : budgetPerDay;
 
+  /// What [safeToSpendToday] becomes on a later [day] of this period if
+  /// nothing more is spent, for a widget's timeline. Null from payday on: the
+  /// next period's bills and savings aren't worked out yet.
+  double? safeToSpendOn(DateTime day) {
+    final int days = daysBetween(day, period.end);
+    if (days <= 0 || days > daysLeft) return null;
+    final double? b = balance;
+    return _split(b == null ? _remaining : math.min(_remaining, _pence(b)), days);
+  }
+
   /// The daily allowance as it stood at the start of today.
   double get dailyAllowanceAtStartOfToday {
     // Today's spending already left the account: add it back.
@@ -515,8 +526,11 @@ class SafeToSpend {
     return _perDay(atStart);
   }
 
+  double _perDay(int pence) => _split(pence, daysLeft);
+
   /// Rounds down to the penny, so "safe" never overstates.
-  double _perDay(int pence) => pence <= 0 ? 0 : pence ~/ daysLeft / 100;
+  static double _split(int pence, int days) =>
+      pence <= 0 ? 0 : pence ~/ days / 100;
 
   /// Today's allowance minus what was spent today (negative when over today).
   double get leftForToday =>
@@ -569,10 +583,15 @@ DateRange budgetPayPeriod(
   return scheduled;
 }
 
-/// Transactions to load so [budgetPayPeriod] can see early pay.
+/// How long before the pay period a purchase can be for money back on it to
+/// count as a refund.
+const int refundWindowDays = 35;
+
+/// Transactions to load so [budgetPayPeriod] can see early pay, and refunds
+/// can be matched to what they were for.
 DateRange budgetFetchRange(PaydaySettings s, DateTime now) {
   final DateRange scheduled = currentPayPeriod(s, now);
-  return DateRange(addDays(scheduled.start, -earlyPayWindowDays),
+  return DateRange(addDays(scheduled.start, -refundWindowDays),
       nextPayday(s, scheduled.end));
 }
 
@@ -592,21 +611,33 @@ SafeToSpend computeSafeToSpend(
   // Early pay starts the period before its payday, so ask about the end.
   final PaydaySettings s = settings.payFor(addDays(period.end, -1));
   // Money back counts as a refund only up to what was spent at that payee, so
-  // a gift or an unrecognised salary never looks like less spending.
+  // a gift or an unrecognised salary never looks like less spending. The same
+  // purchases count however much history the caller loaded.
+  final DateRange window = budgetFetchRange(settings, today);
   final Map<String, int> refundable = {};
   for (final KerbTxn t in txns) {
-    if (t.isTransfer || t.pence >= 0) continue;
+    if (t.isTransfer || t.pence >= 0 || !window.contains(t.date)) continue;
     refundable.update(_payee(t), (n) => n - t.pence, ifAbsent: () => -t.pence);
+  }
+  int refundIn(KerbTxn t) {
+    final int refund = t.incomeCategory == false
+        ? math.min(t.pence, refundable[_payee(t)] ?? 0)
+        : 0;
+    if (refund > 0) refundable.update(_payee(t), (n) => n - refund);
+    return refund;
+  }
+
+  // Refunds from before this period used up their purchases already.
+  for (final KerbTxn t in txns) {
+    if (t.isTransfer || t.pence <= 0 || !window.contains(t.date)) continue;
+    if (daysBetween(t.date.toLocal(), period.start) > 0) refundIn(t);
   }
   int net = 0, netToday = 0, received = 0;
   for (final KerbTxn t in txns) {
     if (t.isTransfer || !period.contains(t.date)) continue;
     int spend = -t.pence;
     if (t.pence > 0) {
-      final int refund = t.incomeCategory == false
-          ? math.min(t.pence, refundable[_payee(t)] ?? 0)
-          : 0;
-      if (refund > 0) refundable.update(_payee(t), (n) => n - refund);
+      final int refund = refundIn(t);
       received += t.pence - refund;
       spend = -refund;
     }
@@ -615,6 +646,8 @@ SafeToSpend computeSafeToSpend(
       netToday += spend;
     }
   }
+  // Bills that left today were held back until then.
+  netToday -= balance?.billsToday ?? 0;
   final int spent = math.max(0, net);
   final int spentToday = spent - math.max(0, net - netToday);
   final double actualIncome = received / 100;
