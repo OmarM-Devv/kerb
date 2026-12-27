@@ -2,20 +2,45 @@
 // a "Test it" button and a copyable URL template. Dependencies are injected
 // so it is widget-tested; ShortcutsSetupPage wraps it in PageFramework.
 
+import 'package:budget/kerb/payday/dates.dart';
 import 'package:budget/kerb/payday/money.dart';
 import 'package:budget/kerb/shortcuts/apple_pay_logger.dart';
 import 'package:budget/kerb/shortcuts/shortcuts_steps.dart';
+import 'package:budget/kerb/shortcuts/tap_log.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 class ShortcutsSetupBody extends StatefulWidget {
-  const ShortcutsSetupBody({super.key, required this.runTest});
+  const ShortcutsSetupBody({
+    super.key,
+    required this.runTest,
+    this.iosMajor,
+    this.openShortcuts,
+    this.lastTap,
+  });
 
   /// Logs a £0.01 payment through the real Apple Pay path, then deletes it.
   final Future<ApplePayLogResult> Function() runTest;
 
+  /// Decides which steps to show first. Null if unknown.
+  final int? iosMajor;
+  final Future<bool> Function(Uri url)? openShortcuts;
+  final Future<LoggedTap?> Function()? lastTap;
+
   @override
   State<ShortcutsSetupBody> createState() => _ShortcutsSetupBodyState();
+}
+
+String lastTapText(LoggedTap? t) {
+  if (t == null) {
+    return "No Apple Pay payments logged yet. Pay for something small to "
+        "check your automation.";
+  }
+  final DateTime at = t.time.toLocal();
+  final String place = t.merchant.isEmpty ? "" : " at ${t.merchant}";
+  return "Last payment logged: ${formatGbp(t.pence.abs() / 100)}$place, "
+      "${formatShortDate(at)} ${at.hour.toString().padLeft(2, "0")}:"
+      "${at.minute.toString().padLeft(2, "0")}.";
 }
 
 String describeTestResult(ApplePayLogResult r) {
@@ -46,6 +71,40 @@ class _ShortcutsSetupBodyState extends State<ShortcutsSetupBody> {
   bool _testing = false;
   String? _testResult;
   bool _copied = false;
+  late bool _inside = automationsInsideShortcuts(widget.iosMajor);
+  String? _status;
+
+  @override
+  void initState() {
+    super.initState();
+    TapLog.added.addListener(_loadStatus);
+    _loadStatus();
+  }
+
+  @override
+  void dispose() {
+    TapLog.added.removeListener(_loadStatus);
+    super.dispose();
+  }
+
+  Future<void> _loadStatus() async {
+    final LoggedTap? t = await widget.lastTap?.call();
+    if (mounted) setState(() => _status = lastTapText(t));
+  }
+
+  Future<void> _openShortcuts() async {
+    bool opened = false;
+    try {
+      opened = await widget.openShortcuts
+              ?.call(shortcutsUrl(insideShortcuts: _inside)) ??
+          false;
+    } catch (_) {
+      // Shortcuts can be deleted like any app.
+    }
+    if (opened || !mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(
+        content: Text("Couldn't open Shortcuts. Is it installed?")));
+  }
 
   Future<void> _test() async {
     setState(() {
@@ -80,7 +139,7 @@ class _ShortcutsSetupBodyState extends State<ShortcutsSetupBody> {
     );
   }
 
-  Widget _steps(List<String> steps, {int startAt = 1}) {
+  Widget _steps(List<String> steps) {
     final TextTheme text = Theme.of(context).textTheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -93,7 +152,7 @@ class _ShortcutsSetupBodyState extends State<ShortcutsSetupBody> {
               children: [
                 SizedBox(
                   width: 28,
-                  child: Text("${startAt + i}.",
+                  child: Text("${i + 1}.",
                       style: text.bodyMedium
                           ?.copyWith(fontWeight: FontWeight.bold)),
                 ),
@@ -109,7 +168,6 @@ class _ShortcutsSetupBodyState extends State<ShortcutsSetupBody> {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
-    final int next = automationSteps.length + 1;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -121,41 +179,78 @@ class _ShortcutsSetupBodyState extends State<ShortcutsSetupBody> {
             style: theme.textTheme.bodyLarge,
           ),
         ),
-        _heading("1. Create the automation"),
-        _steps(automationSteps),
-        _heading("2a. Recommended: Kerb's action (doesn't open the app)"),
-        _steps(appIntentSteps, startAt: next),
-        _heading("2b. Alternative: open a link (opens Kerb briefly)"),
-        _steps(urlSteps, startAt: next),
+        if (_status != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 10, 18, 0),
+            child: Text(_status!,
+                key: const ValueKey("lastTap"),
+                style: theme.textTheme.bodyMedium
+                    ?.copyWith(fontWeight: FontWeight.bold)),
+          ),
+        _heading(_inside
+            ? "Set it up once (iOS 27 or later)"
+            : "Set it up once (iOS 17 to 26)"),
         Padding(
-          padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
-          child: Material(
-            color: scheme.secondaryContainer,
-            borderRadius: BorderRadius.circular(12),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: SelectableText(
-                      applePayUrlTemplate,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                          fontFamily: "monospace",
-                          color: scheme.onSecondaryContainer),
-                    ),
-                  ),
-                  TextButton.icon(
-                    key: const ValueKey("copyUrlTemplate"),
-                    onPressed: _copy,
-                    icon: Icon(_copied
-                        ? Icons.check_rounded
-                        : Icons.copy_rounded),
-                    label: Text(_copied ? "Copied" : "Copy"),
-                  ),
-                ],
-              ),
+          padding: const EdgeInsets.fromLTRB(18, 4, 18, 6),
+          child: FilledButton.icon(
+            key: const ValueKey("openShortcuts"),
+            onPressed: _openShortcuts,
+            icon: const Icon(Icons.open_in_new_rounded),
+            label: const Text("Open Shortcuts"),
+          ),
+        ),
+        _steps(_inside ? newSteps : oldSteps),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: TextButton(
+              key: const ValueKey("otherVersion"),
+              onPressed: () => setState(() => _inside = !_inside),
+              child: Text(_inside
+                  ? "Steps for iOS 17 to 26"
+                  : "Steps for iOS 27 or later"),
             ),
           ),
+        ),
+        ExpansionTile(
+          key: const ValueKey("linkInstead"),
+          title: const Text("Can't find Kerb's action?"),
+          subtitle: const Text("Use a link. It opens Kerb each time you pay."),
+          shape: const Border(),
+          tilePadding: const EdgeInsets.symmetric(horizontal: 18),
+          children: [
+            _steps(urlSteps),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
+              child: Material(
+                color: scheme.secondaryContainer,
+                borderRadius: BorderRadius.circular(12),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: SelectableText(
+                          applePayUrlTemplate,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                              fontFamily: "monospace",
+                              color: scheme.onSecondaryContainer),
+                        ),
+                      ),
+                      TextButton.icon(
+                        key: const ValueKey("copyUrlTemplate"),
+                        onPressed: _copy,
+                        icon: Icon(
+                            _copied ? Icons.check_rounded : Icons.copy_rounded),
+                        label: Text(_copied ? "Copied" : "Copy"),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
         _heading("Good to know"),
         for (final String note in setupNotes)
@@ -168,8 +263,7 @@ class _ShortcutsSetupBodyState extends State<ShortcutsSetupBody> {
                 Icon(Icons.info_outline_rounded,
                     size: 18, color: scheme.primary),
                 const SizedBox(width: 8),
-                Expanded(
-                    child: Text(note, style: theme.textTheme.bodyMedium)),
+                Expanded(child: Text(note, style: theme.textTheme.bodyMedium)),
               ],
             ),
           ),
@@ -177,14 +271,14 @@ class _ShortcutsSetupBodyState extends State<ShortcutsSetupBody> {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 18),
           child: Text(
-            "Logs a £0.01 payment through the same steps as a real one, then "
-            "deletes it.",
+            "Logs a £0.01 payment in Kerb, then deletes it. Only a real "
+            "payment checks the automation in Shortcuts.",
             style: theme.textTheme.bodyMedium,
           ),
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(18, 10, 18, 0),
-          child: FilledButton.icon(
+          child: FilledButton.tonalIcon(
             key: const ValueKey("testApplePay"),
             onPressed: _testing ? null : _test,
             icon: const Icon(Icons.contactless_rounded),

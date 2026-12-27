@@ -5,6 +5,7 @@
 // Pure Dart apart from KerbStore.
 
 import 'package:budget/kerb/kerb_store.dart';
+import 'package:flutter/foundation.dart';
 
 typedef LoggedTap = ({int pence, String merchant, DateTime time});
 
@@ -13,6 +14,9 @@ class TapLog {
 
   /// Longer than any normal sync looks back.
   static const Duration keep = Duration(days: 100);
+
+  /// Goes up with each payment logged.
+  static final ValueNotifier<int> added = ValueNotifier(0);
 
   /// App transactionPk -> the tap as logged.
   static Future<Map<String, LoggedTap>> load(KerbStore store) async {
@@ -24,6 +28,15 @@ class TapLog {
       taps[pk] = (pence: v["p"] as int, merchant: "${v["m"]}", time: time);
     });
     return taps;
+  }
+
+  /// The latest payment, to show that the automation works.
+  static Future<LoggedTap?> last(KerbStore store) async {
+    LoggedTap? latest;
+    for (final LoggedTap t in (await load(store)).values) {
+      if (latest == null || t.time.isAfter(latest.time)) latest = t;
+    }
+    return latest;
   }
 
   static Future<void> add(KerbStore store, String pk, LoggedTap tap) async {
@@ -38,5 +51,6 @@ class TapLog {
           "t": e.value.time.toUtc().toIso8601String(),
         }
     });
+    added.value++;
   }
 }

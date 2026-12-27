@@ -96,11 +96,11 @@ void main() {
 
   test('logs instantly with the default expense category and Monzo wallet',
       () async {
-    final r = await logger.log(ev('Costa', -3.40, now));
+    final r = await logger.log(ev('Fake Shop', -3.40, now));
     expect(r.status, ApplePayLogStatus.logged);
     expect(backend.inserted.values.single['categoryPk'], '3');
     expect(backend.inserted.values.single['walletPk'], 'monzo-wallet');
-    expect(shown.single, contains('Logged £3.40 at Costa'));
+    expect(shown.single, contains('Logged £3.40 at Fake Shop'));
   });
 
   test('uses a learned category for the merchant', () async {
