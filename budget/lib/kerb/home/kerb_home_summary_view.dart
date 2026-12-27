@@ -33,9 +33,13 @@ class KerbHomeSummaryView extends StatefulWidget {
     this.onOpenCaps,
     this.clock,
     this.heldPence=0,
+    this.offerSetup = true,
   });
 
   final int heldPence;
+
+  /// Ask for a payday here when there isn't one.
+  final bool offerSetup;
   final KerbStore? store;
   final KerbTxnSource txns;
   final KerbCategorySource categories;
@@ -51,7 +55,9 @@ class _KerbHomeSummaryViewState extends State<KerbHomeSummaryView> {
   bool _loaded = false;
   PaydaySettings? _payday;
   List<CategoryCap> _caps = const [];
-  List<KerbTxn> _txns = const [];
+
+  /// Null until first read. Without them the figure would be too high.
+  List<KerbTxn>? _txns;
   Map<String, String> _names = const {};
   LastBalance? _balance;
 
@@ -126,7 +132,8 @@ class _KerbHomeSummaryViewState extends State<KerbHomeSummaryView> {
 
   @override
   Widget build(BuildContext context) {
-    if (!_loaded) return const SizedBox.shrink();
+    final List<KerbTxn>? txns = _txns;
+    if (!_loaded || txns == null) return const SafeToSpendWaiting();
     final DateTime now = _now();
     if (_rangeDay != null && !isSameDay(_rangeDay!, now)) {
       // The day changed while suspended: move the query on.
@@ -139,16 +146,27 @@ class _KerbHomeSummaryViewState extends State<KerbHomeSummaryView> {
       heldPence:widget.heldPence,
       balance: _balance,
       caps: _caps,
-      txns: _txns,
+      txns: txns,
       categoryNames: _names,
       now: now,
     );
     return KerbHomeSummaryCard(
       data: data,
+      offerSetup: widget.offerSetup,
       onOpenPayday: widget.onOpenPayday,
       onOpenCaps: widget.onOpenCaps,
     );
   }
+}
+
+/// The card's shape while there's no figure yet: never a wrong one.
+class SafeToSpendWaiting extends StatelessWidget {
+  const SafeToSpendWaiting({super.key});
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+      label: 'Loading',
+      child: const KerbCard(child: SizedBox(height: 37)));
 }
 
 /// Stateless rendering of [HomeSummaryData].
@@ -156,10 +174,12 @@ class KerbHomeSummaryCard extends StatelessWidget {
   const KerbHomeSummaryCard({
     super.key,
     required this.data,
+    this.offerSetup = true,
     this.onOpenPayday,
     this.onOpenCaps,
   });
 
+  final bool offerSetup;
   final HomeSummaryData data;
   final VoidCallback? onOpenPayday;
   final VoidCallback? onOpenCaps;
@@ -168,13 +188,15 @@ class KerbHomeSummaryCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final KerbColors c = KerbColors.of(context);
     final SafeToSpend? budget = data.budget;
+    final bool top = budget != null || offerSetup;
+    if (!top && !data.hasCapAlerts) return const SizedBox.shrink();
     return KerbCard(
       color: budget?.isOverspent ?? false ? c.alertTint : null,
       padding: EdgeInsets.zero,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          MergeSemantics(
+          if (top) MergeSemantics(
             child: Semantics(
               button: true,
               child: InkWell(
@@ -194,8 +216,8 @@ class KerbHomeSummaryCard extends StatelessWidget {
               key: const ValueKey("kerbCapsPanel"),
               onTap: onOpenCaps,
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: _CapAlerts(data: data),
+                padding: EdgeInsets.fromLTRB(16, top ? 0 : 4, 16, 8),
+                child: _CapAlerts(data: data, line: top),
               ),
             ),
         ],
@@ -303,8 +325,9 @@ class _BudgetBody extends StatelessWidget {
 }
 
 class _CapAlerts extends StatelessWidget {
-  const _CapAlerts({required this.data});
+  const _CapAlerts({required this.data, required this.line});
   final HomeSummaryData data;
+  final bool line;
 
   @override
   Widget build(BuildContext context) {
@@ -333,7 +356,7 @@ class _CapAlerts extends StatelessWidget {
     }
 
     return Column(children: [
-      const KerbLine(),
+      if (line) const KerbLine(),
       const SizedBox(height: 4),
       for (final NamedCapStatus s in data.overCaps)
         row(

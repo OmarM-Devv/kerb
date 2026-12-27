@@ -39,12 +39,14 @@ List<double> splitWidths(List<int> pence, double width,
   return parts;
 }
 
-class WantsCard extends StatelessWidget {
+class WantsCard extends StatefulWidget {
   const WantsCard(
       {super.key,
       required this.data,
       this.shown = 4,
       this.asking = false,
+      this.onMerchant,
+      this.onSort,
       this.onReview});
 
   final GlanceData data;
@@ -54,10 +56,27 @@ class WantsCard extends StatelessWidget {
 
   /// The need-or-want question is on screen below.
   final bool asking;
-  final VoidCallback? onReview;
+
+  /// Opens a merchant, to change what it's sorted as.
+  final ValueChanged<Merchant>? onMerchant;
+
+  /// Opens the list of merchants to sort, and the year review.
+  final VoidCallback? onSort, onReview;
+
+  @override
+  State<WantsCard> createState() => _WantsCardState();
+}
+
+class _WantsCardState extends State<WantsCard> {
+  /// He tapped "4 more wants".
+  bool _all = false;
 
   @override
   Widget build(BuildContext context) {
+    final GlanceData data = widget.data;
+    final int shown = _all ? data.topWants.length : widget.shown;
+    final bool asking = widget.asking;
+    final VoidCallback? onReview = widget.onReview;
     final bool unsorted = nothingSorted(data);
     final bool large = kerbLargeText(context);
     final List<Merchant> top = data.topWants.take(shown).toList();
@@ -75,6 +94,9 @@ class WantsCard extends StatelessWidget {
                 pence: m.total,
                 colors: kindColors(KerbColors.of(context), Choice.want),
                 first: m == top.first,
+                onTap: widget.onMerchant == null
+                    ? null
+                    : () => widget.onMerchant!(m),
               ),
             KerbMoreRow(
               rest.isEmpty
@@ -85,7 +107,7 @@ class WantsCard extends StatelessWidget {
               pence: rest.isEmpty
                   ? null
                   : rest.fold<int>(0, (n, m) => n + m.total),
-              onTap: onReview,
+              onTap: rest.isEmpty ? onReview : () => setState(() => _all = true),
             ),
           ]);
 
@@ -111,7 +133,7 @@ class WantsCard extends StatelessWidget {
       // Nothing listed and nothing to answer, so offer the way to sort them.
       if (unsorted && !asking) ...[
         const SizedBox(height: 10),
-        KerbMoreRow('See all in Review', onTap: onReview),
+        KerbMoreRow('Sort them yourself', onTap: widget.onSort),
       ],
     ];
 
@@ -280,11 +302,18 @@ class WaitingCard extends StatelessWidget {
 
 class ConnectCard extends StatelessWidget {
   const ConnectCard(
-      {super.key, this.finishing = false, this.onConnect, this.onImport});
+      {super.key,
+      this.finishing = false,
+      this.onConnect,
+      this.onImport,
+      this.onSkip});
 
   /// Already part way through connecting.
   final bool finishing;
   final VoidCallback? onConnect, onImport;
+
+  /// He'd rather add payments himself.
+  final VoidCallback? onSkip;
 
   @override
   Widget build(BuildContext context) {
@@ -306,6 +335,9 @@ class ConnectCard extends StatelessWidget {
               color: c.action, ink: c.onAction, onTap: onConnect),
           KerbButton('Import a statement instead',
               color: Colors.transparent, ink: c.actionInk, onTap: onImport),
+          if (onSkip != null)
+            KerbButton('I’ll add payments myself',
+                color: Colors.transparent, ink: c.actionInk, onTap: onSkip),
         ],
       ),
     );
@@ -317,14 +349,14 @@ class StaleStrip extends StatelessWidget {
   const StaleStrip(
       {super.key,
       required this.lastUpdated,
-      required this.reconnect,
+      required this.button,
       this.onTap});
 
   /// Null when nothing has ever come in.
   final DateTime? lastUpdated;
 
-  /// The bank needs him to connect again; otherwise a sync is enough.
-  final bool reconnect;
+  /// What gets newer payments: connecting again, or only a sync.
+  final String button;
   final VoidCallback? onTap;
 
   @override
@@ -352,7 +384,7 @@ class StaleStrip extends StatelessWidget {
               17,
               color: c.ink2),
         ]);
-    final Widget button = KerbButton(reconnect ? 'Reconnect' : 'Update now',
+    final Widget action = KerbButton(button,
         color: c.action, ink: c.onAction, onTap: onTap);
     return KerbCard(
       color: c.unsortedTint,
@@ -362,12 +394,12 @@ class StaleStrip extends StatelessWidget {
           ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               words,
               const SizedBox(height: 12),
-              button,
+              action,
             ])
           : Row(children: [
               Expanded(child: words),
               const SizedBox(width: 12),
-              button,
+              action,
             ]),
     );
   }
