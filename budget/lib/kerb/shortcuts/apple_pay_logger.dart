@@ -7,7 +7,9 @@
 //      there only an instant repeat is dropped and a later one is flagged;
 //   2. dedupe against Monzo: if Monzo sync already imported the payment
 //      (fitTap), don't log it again;
-//   3. category from MerchantCategoriser, else a default expense category;
+//   3. category from MerchantCategoriser, else what Monzo called this
+//      merchant last time, else Eating out for a known takeaway, else a default
+//      expense category;
 //   4. insert, show "safe to spend today", re-check caps.
 //
 // A payment in another currency isn't logged: only Monzo knows what it cost
@@ -19,9 +21,11 @@
 
 import 'package:budget/kerb/categorise/categoriser.dart';
 import 'package:budget/kerb/dedupe/dedupe.dart';
+import 'package:budget/kerb/food/food.dart' show brandMatch;
 import 'package:budget/kerb/kerb_backup.dart';
 import 'package:budget/kerb/kerb_store.dart';
 import 'package:budget/kerb/monzo/monzo_dedupe.dart';
+import 'package:budget/kerb/monzo/monzo_state.dart';
 import 'package:budget/kerb/monzo/sync_review.dart';
 import 'package:budget/kerb/payday/kerb_data.dart';
 import 'package:budget/kerb/payday/money.dart';
@@ -154,6 +158,28 @@ DedupeEntry? findRepeatDelivery(
   return null;
 }
 
+String _safeText(SafeToSpend? s) {
+  if (s == null) return "Open Kerb to see what's safe to spend today";
+  if (s.isOverspent) {
+    return "Over budget by ${formatGbp(s.overBy)} this pay period. "
+        "Safe to spend today: £0";
+  }
+  final String days = s.daysLeft == 1 ? "1 day" : "${s.daysLeft} days";
+  return "Safe to spend today: ${formatGbp(s.safeToSpendToday)}"
+      " · $days to payday";
+}
+
+/// One message for several payments logged together.
+({String title, String description}) applePaySummary(
+    List<ApplePayLogResult> logged) {
+  final int pence =
+      logged.fold(0, (n, r) => n - (r.event!.amount * 100).round());
+  return (
+    title: "Logged ${logged.length} payments, ${formatGbp(pence / 100)}",
+    description: _safeText(logged.last.safeToSpend)
+  );
+}
+
 /// Snackbar text for a result, or null when nothing should be shown.
 ({String title, String? description})? applePayFeedback(ApplePayLogResult r) {
   final ApplePayEvent? e = r.event;
@@ -164,19 +190,7 @@ DedupeEntry? findRepeatDelivery(
           : "${formatGbp(-e.amount)} at ${e.merchant}";
   switch (r.status) {
     case ApplePayLogStatus.logged:
-      final SafeToSpend? s = r.safeToSpend;
-      final String description;
-      if (s == null) {
-        description = "Open Kerb to see what's safe to spend today";
-      } else if (s.isOverspent) {
-        description = "Over budget by ${formatGbp(s.overBy)} this pay period. "
-            "Safe to spend today: £0";
-      } else {
-        final String days = s.daysLeft == 1 ? "1 day" : "${s.daysLeft} days";
-        description = "Safe to spend today: ${formatGbp(s.safeToSpendToday)}"
-            " · $days to payday";
-      }
-      return (title: "Logged $what", description: description);
+      return (title: "Logged $what", description: _safeText(r.safeToSpend));
     case ApplePayLogStatus.alreadyFromMonzo:
       return (title: "Already logged from Monzo", description: what);
     case ApplePayLogStatus.duplicateDelivery:
@@ -236,7 +250,7 @@ class ApplePayLogger {
 
   /// Logs a parsed URL / queue item, showing feedback for errors too.
   Future<ApplePayLogResult> logParsed(ApplePayParseResult parsed,
-      {bool showFeedback = true}) async {
+      {bool showFeedback = true, bool recheckCaps = true}) async {
     final ApplePayEvent? event = parsed.event;
     if (event == null) {
       final r = ApplePayLogResult(ApplePayLogStatus.invalid,
@@ -245,7 +259,7 @@ class ApplePayLogger {
       if (showFeedback) _show(r);
       return r;
     }
-    return log(event, showFeedback: showFeedback);
+    return log(event, showFeedback: showFeedback, recheckCaps: recheckCaps);
   }
 
   Future<ApplePayLogResult> log(
@@ -257,14 +271,31 @@ class ApplePayLogger {
     final ApplePayLogResult r = await withMonzoImportsLock(() => _log(event));
     debugPrint("Kerb Apple Pay: ${r.status.name}");
     if (showFeedback) _show(r);
-    if (r.status == ApplePayLogStatus.logged && recheckCaps) {
-      try {
-        await onLogged?.call();
-      } catch (e) {
-        debugPrint("Kerb Apple Pay: cap check failed: ${e.runtimeType}");
-      }
-    }
+    if (r.status == ApplePayLogStatus.logged && recheckCaps) await _recheck();
     return r;
+  }
+
+  Future<void> _recheck() async {
+    try {
+      await onLogged?.call();
+    } catch (e) {
+      debugPrint("Kerb Apple Pay: cap check failed: ${e.runtimeType}");
+    }
+  }
+
+  /// Monzo's category for the last payment it reported from [merchant].
+  Future<String?> _lastMonzoCategory(String merchant) async {
+    final String key = normaliseMerchant(merchant);
+    if (key.isEmpty) return null;
+    MonzoImportRecord? last;
+    for (final MonzoImportRecord r
+        in (await MonzoImportMap.load(_kerb)).records.values) {
+      if (r.pence < 0 &&
+          monzoCategoryToCashew[r.sourceCategory] != null &&
+          (last == null || r.created.isAfter(last.created)) &&
+          normaliseMerchant(r.merchant) == key) last = r;
+    }
+    return last?.sourceCategory;
   }
 
   Future<void> _flag(ApplePayEvent event, String text) => SyncReview.add(
@@ -350,11 +381,16 @@ class ApplePayLogger {
     }
 
     final List<CategoryInfo> categories = await backend.expenseCategories();
+    final Set<String> pks = {for (final c in categories) c.pk};
     final String? categoryPk = await (_categoriser ?? MerchantCategoriser(_store))
             .suggest(
                 merchant: event.merchant,
-                existingCategoryPks: {for (final c in categories) c.pk}) ??
-        defaultExpenseCategoryPk(categories);
+                monzoCategory: await _lastMonzoCategory(event.merchant),
+                existingCategoryPks: pks) ??
+        (brandMatch(normaliseMerchant(event.merchant)) &&
+                pks.contains(CashewDefaultCategory.dining)
+            ? CashewDefaultCategory.dining
+            : defaultExpenseCategoryPk(categories));
     if (categoryPk == null) {
       return ApplePayLogResult(ApplePayLogStatus.noCategory, event: event);
     }
@@ -370,11 +406,13 @@ class ApplePayLogger {
     if (pk == null) {
       return ApplePayLogResult(ApplePayLogStatus.failed, event: event);
     }
-    await TapLog.add(_kerb, pk, (
-      pence: (event.amount * 100).round(),
-      merchant: event.merchant,
-      time: event.time,
-    ));
+    if (event.source != ApplePaySource.test) {
+      await TapLog.add(_kerb, pk, (
+        pence: (event.amount * 100).round(),
+        merchant: event.merchant,
+        time: event.time,
+      ));
+    }
 
     SafeToSpend? safe;
     try {
@@ -391,13 +429,15 @@ class ApplePayLogger {
 
   /// Logs every item queued by the App Intent. [onDone] is called for each
   /// one that's finished with; one that couldn't be saved stays queued.
+  /// Several logged together get one message and one cap check.
   Future<List<ApplePayLogResult>> logQueue(List<Map<dynamic, dynamic>> items,
       {Future<void> Function(Map<dynamic, dynamic> item)? onDone}) async {
     final List<ApplePayLogResult> results = [];
     for (final Map<dynamic, dynamic> item in items) {
       ApplePayLogResult r;
       try {
-        r = await logParsed(applePayEventFromQueueItem(item, _clock()));
+        r = await logParsed(applePayEventFromQueueItem(item, _clock()),
+            showFeedback: false, recheckCaps: false);
       } catch (e) {
         debugPrint("Kerb Apple Pay: save failed: ${e.runtimeType}");
         r = const ApplePayLogResult(ApplePayLogStatus.failed);
@@ -408,6 +448,23 @@ class ApplePayLogger {
         await onDone?.call(item);
       }
     }
+    final List<ApplePayLogResult> logged = [
+      for (final r in results)
+        if (r.status == ApplePayLogStatus.logged) r
+    ];
+    if (logged.length > 1) {
+      final s = applePaySummary(logged);
+      feedback?.call(s.title, s.description);
+    }
+    for (final ApplePayLogResult r in results) {
+      if (switch (r.status) {
+        ApplePayLogStatus.logged => logged.length == 1,
+        ApplePayLogStatus.alreadyFromMonzo => items.length == 1,
+        ApplePayLogStatus.failed => r.event != null,
+        _ => true,
+      }) _show(r);
+    }
+    if (logged.isNotEmpty) await _recheck();
     if (items.isNotEmpty) {
       debugPrint("Kerb Apple Pay: processed ${items.length} queued item(s)");
     }

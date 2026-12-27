@@ -30,6 +30,19 @@ Future<List<Map<dynamic, dynamic>>> pendingApplePay(
   }
 }
 
+/// Calls [drain] when a payment is queued while Kerb is running.
+void onApplePayQueued(Future<void> Function() drain,
+    {MethodChannel channel = applePayChannel}) {
+  channel.setMethodCallHandler((call) async {
+    if (call.method != 'queued') return;
+    try {
+      await drain();
+    } catch (e) {
+      debugPrint("Kerb Apple Pay: queue failed (${e.runtimeType})");
+    }
+  });
+}
+
 /// Removes one finished item from the queue. If this fails, the item is
 /// offered again next time and recognised as a repeat.
 Future<void> clearPendingApplePay(Map<dynamic, dynamic> item,

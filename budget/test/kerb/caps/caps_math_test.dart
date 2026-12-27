@@ -58,6 +58,29 @@ void main() {
     });
   });
 
+  test('a pay period cap follows pay that landed early, like safe to spend',
+      () {
+    const PaydaySettings payday =
+        PaydaySettings(dayOfMonth: 28, expectedIncome: 1000);
+    const CategoryCap cap = CategoryCap(
+        categoryPk: "dining", limit: 100, period: CapPeriod.payPeriod);
+    final DateTime now = d(2026, 5, 24);
+    final List<KerbTxn> txns = [
+      txn(-90, d(2026, 5, 10)),
+      KerbTxn(
+          id: "pay",
+          amount: 1000,
+          date: d(2026, 5, 21),
+          categoryPk: "pay",
+          incomeCategory: true),
+      txn(-20, d(2026, 5, 23)),
+    ];
+    final CapStatus s =
+        computeCapStatuses([cap], txns, now, payday: payday).single;
+    expect(s.range, budgetPayPeriod(payday, txns, now));
+    expect(s.spent, 20);
+  });
+
   group('spent', () {
     final DateRange week = weekContaining(d(2025, 12, 10));
 

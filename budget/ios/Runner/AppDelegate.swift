@@ -48,6 +48,8 @@ import app_links
       name: "dev.omarm.kerb/applepay",
       binaryMessenger: messenger
     )
+    // Kerb: log a payment straight away if Kerb is already running.
+    KerbApplePayQueue.onQueued = { channel.invokeMethod("queued", arguments: nil) }
     channel.setMethodCallHandler { call, result in
       switch call.method {
       // Kerb: the App Intent runs in Runner and uses the same defaults.

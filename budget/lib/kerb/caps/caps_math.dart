@@ -71,7 +71,9 @@ DateRange weekContaining(DateTime d) {
 DateRange monthContaining(DateTime d) =>
     DateRange(DateTime(d.year, d.month, 1), DateTime(d.year, d.month + 1, 1));
 
-DateRange capRange(CapPeriod period, DateTime now, {PaydaySettings? payday}) {
+/// [txns] shows whether pay landed early, as in safe to spend.
+DateRange capRange(CapPeriod period, DateTime now,
+    {PaydaySettings? payday, Iterable<KerbTxn> txns = const []}) {
   switch (period) {
     case CapPeriod.weekly:
       return weekContaining(now);
@@ -79,7 +81,7 @@ DateRange capRange(CapPeriod period, DateTime now, {PaydaySettings? payday}) {
       return monthContaining(now);
     case CapPeriod.payPeriod:
       return payday != null && payday.isValid
-          ? currentPayPeriod(payday, now)
+          ? budgetPayPeriod(payday, txns, now)
           : monthContaining(now);
   }
 }
@@ -139,7 +141,8 @@ List<CapStatus> computeCapStatuses(
   return [
     for (final CategoryCap cap in caps)
       () {
-        final DateRange range = capRange(cap.period, now, payday: payday);
+        final DateRange range = 
+            capRange(cap.period, now, payday: payday, txns: list);
         return CapStatus(
             cap: cap, range: range, spent: capSpent(cap.categoryPk, list, range));
       }(),

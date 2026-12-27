@@ -9,6 +9,7 @@
 
 import 'package:budget/kerb/caps/cap_alerts.dart';
 import 'package:budget/kerb/caps/caps_math.dart';
+import 'package:budget/kerb/food/food.dart' show foodOutPk;
 import 'package:budget/kerb/payday/db_sources.dart';
 import 'package:budget/struct/notificationsGlobal.dart';
 import 'package:flutter/foundation.dart';
@@ -44,7 +45,7 @@ class LocalNotificationCapNotifier implements CapAlertNotifier {
     );
     await flutterLocalNotificationsPlugin.show(
         idFor(alert), title, body, details,
-        payload: 'kerbCaps');
+        payload: alert.categoryPk == foodOutPk ? 'kerbFood' : 'kerbCaps');
   }
 }
 
