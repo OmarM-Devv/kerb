@@ -133,7 +133,8 @@ int _pence(double pounds) => (pounds * 100).round();
 class _Money {
   _Money(this.i) : _expected = i.expected;
   final WidgetInputs i;
-  late final FoodRules _rules = FoodRules(i.foodTags);
+  late final FoodRules _rules =
+      FoodRules(i.foodTags).learnFrom(i.entries);
   Set<String> _expected;
   BillPlan? _today;
   Set<String> _regular = {};
@@ -168,13 +169,19 @@ class _Money {
       _regular = forecast.expected;
     }
 
-    final LastBalance? b = i.balance;
+    // As LastBalance.load decides it, on each day.
+    final LastBalance? b = i.balance == null ||
+            now.toUtc().difference(i.balance!.at) > LastBalance.maxAge &&
+                i.balance!.at.isBefore(
+                    addDays(period.start, LastBalance.payLandsDays))
+        ? null
+        : i.balance;
     final int planned = forecast.current.savings;
     final SafeToSpend safe = computeSafeToSpend(
         s, within(coveringRange(i.caps, now, payday: s)), now,
         heldPence: forecast.extraHeld,
         billsToday: forecast.paidToday,
-        carried: plan.carriedPence,
+        carried: forecast.carried,
         // The next pay isn't in the balance Kerb last saw.
         balance: b == null || later
             ? null
@@ -183,7 +190,7 @@ class _Money {
                 at: b.at,
                 savedAlready: math.min(
                     i.moves?.between(period.start, b.at) ?? 0, planned),
-                carried: plan.carriedPence));
+                carried: forecast.carried));
     final double left = math.min(safe.remaining, safe.balance ?? safe.remaining);
     return {
       'safe': {

@@ -76,10 +76,11 @@ Future<bool> initializeSettings() async {
     }
   }
 
-  // Kerb: put back what was saved with a just-restored backup.
-  await kerbFinishRestore();
-
   appStateSettings = userSettings;
+
+  // Kerb: put back what was saved with a just-restored backup. It reads the
+  // settings, so they come first.
+  await kerbFinishRestore();
   print(
       "App settings loaded: if logging is enabled, logs will now be captured");
 

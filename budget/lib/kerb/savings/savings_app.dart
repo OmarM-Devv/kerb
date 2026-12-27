@@ -164,12 +164,15 @@ class SavingsMonitor extends ChangeNotifier {
                 billsToday: next.paidToday,
                 day: now));
     final notes = await readBalanceNotes(store, now, now);
+    // Read before this began, so a move noted by the sync in between only
+    // shows against what was known last time.
+    final bool movedOn = notes.saved != moved;
     moved = notes.saved;
     safe = await loadSafeToSpend(
         store: store, txns: const DbKerbSources(), now: now);
     notifyListeners();
     // The home card reads these along with the balance.
-    if (notes != before) kerbBudgetSettingsChanged.value++;
+    if (notes != before || movedOn) kerbBudgetSettingsChanged.value++;
     if (kIsWeb) return;
     try {
       await _reminders(next, now);

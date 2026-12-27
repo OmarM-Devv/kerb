@@ -34,6 +34,7 @@ enum KerbWidgetChannel {
   static func applePayChanged(_ entries: [[String: String]], pence: (String) -> Int?, normalise: (String) -> String) {
     let food = UserDefaults.standard.dictionary(forKey: "kerb.foodSnapshot")
     let brands = food?["brands"] as? [String] ?? [], names = food?["names"] as? [String] ?? []
+    let not = food?["not"] as? [String] ?? []
     var spends = [KerbSpend](), last = [String: Date]()
     for entry in entries {
       guard let at = KerbDates.instant(entry["timestamp"]), let amount = pence(entry["amount"] ?? "") else { continue }
@@ -41,7 +42,7 @@ enum KerbWidgetChannel {
       // The same payment sent twice, as the queue itself judges it.
       if let before = last["\(key):\(amount)"], abs(at.timeIntervalSince(before)) <= 120 { continue }
       last["\(key):\(amount)"] = at
-      let isFood = !key.isEmpty && (names.contains(key) || brands.contains { " \(key) ".contains(" \($0) ") })
+      let isFood = !key.isEmpty && !not.contains(key) && (names.contains(key) || brands.contains { " \(key) ".contains(" \($0) ") })
       spends.append(KerbSpend(amount: amount, at: at, food: isFood))
     }
     KerbShared.live.save(applePay: spends)

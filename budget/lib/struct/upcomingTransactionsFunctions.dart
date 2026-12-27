@@ -612,7 +612,8 @@ Future openUnpayDebtCreditPopup(
 // day or the name differed, so it waits for him to mark or skip it instead.
 Future<Set<String>> accountsFilledByMonzo() async {
   final MonzoSyncState state = await MonzoSyncState.load(KerbStore.instance);
-  if (state.approvedAt == null) return {};
+  // Reconnecting clears the approval for a while; the wallet stays known.
+  if (state.approvedAt == null && state.walletPk == null) return {};
   // Nothing arrives from Monzo for the cash account.
   final String? cash = await cashAccountPk();
   return {

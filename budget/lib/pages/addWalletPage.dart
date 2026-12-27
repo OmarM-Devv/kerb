@@ -969,7 +969,9 @@ Future<TransactionCategory> initializeBalanceCorrectionCategory() async {
       updateSharedEntry: false,
       TransactionCategory(
         categoryPk: "0",
-        name: "default-category-account-amount-balancing".tr(),
+        // Kerb: this can run before the translations have loaded.
+        name: "default-category-account-amount-balancing".tr().replaceFirst(
+            "default-category-account-amount-balancing", "Balance Correction"),
         colour: toHexString(Colors.blueGrey),
         iconName: "charts.png",
         dateCreated: DateTime.now(),

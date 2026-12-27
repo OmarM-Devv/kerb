@@ -475,12 +475,14 @@ class Forecast {
       (n, s) =>
           n +
           (cycle == period
-              ? s.pence * s.inCycle(cycle) + (_missed[s] ?? 0)
+              // Last period's pay was held back for one carried into this.
+              ? s.pence * (s.inCycle(cycle) - s.carriedInto(cycle)) +
+                  (_missed[s] ?? 0)
               : s.pence * s.dueIn(cycle)));
   int _listedIn(DateRange cycle) {
     final plan = listed;
     if (plan == null) return 0;
-    if (cycle == period) return plan.cyclePence;
+    if (cycle == period) return plan.cyclePence - plan.carriedPence;
     return plan.bills
         .fold(0, (n, b) => n + b.pence * occurrences(b, cycle).length);
   }

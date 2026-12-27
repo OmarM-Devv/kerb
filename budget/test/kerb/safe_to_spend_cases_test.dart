@@ -388,6 +388,20 @@ void main() {
     }
   });
 
+  test('rent carried over payday is only planned for once', () {
+    // Regression: rent due Sunday left on payday, and the new plan took off
+    // both that one and the next, so it said to save nothing.
+    final s = pay.copyWith(dayOfMonth: 15);
+    final now = d(2027, 2, 15);
+    final bill = Bill(
+        id: 'r', name: 'Rent', pence: 80000, keyword: 'landlord', day: 14);
+    final period = budgetPayPeriod(s, const [], now);
+    final f = Forecast(s, const [], 0, const [], FoodRules({}), now, {},
+        payPeriod: period, listed: BillPlan([bill], const [], period, now));
+    if (f.carried == 0) fail('not carried: $period');
+    expect(f.current.bills, 80000);
+  });
+
   group('not too little', () {
     test('a weekly shop at a steady price is not a monthly bill', () {
       List<Entry> every(int days, String name, int pence) => [

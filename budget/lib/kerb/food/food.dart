@@ -122,7 +122,7 @@ class FoodRules {
   }
 }
 
-bool _named(Entry e) => e.key.isNotEmpty && e.key != 'unnamed';
+bool _named(Entry e) => e.key.isNotEmpty && !e.key.startsWith('unnamed');
 
 /// What each purchase cost once refunds are taken off. A refund goes against
 /// an order of the same amount from that merchant if there is one, else the

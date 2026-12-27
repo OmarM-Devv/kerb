@@ -186,7 +186,7 @@ GlanceData computeGlance({
         .merchants(null)
         .where((m) =>
             m.key.isNotEmpty &&
-            m.key != 'unnamed' &&
+            !m.key.startsWith('unnamed') &&
             !skipped.contains(m.key))
         .firstOrNull,
   );
