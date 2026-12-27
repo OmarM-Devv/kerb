@@ -1,4 +1,5 @@
 import 'package:budget/functions.dart';
+import 'package:budget/kerb/setup/targets.dart';
 import 'package:budget/pages/addTransactionPage.dart';
 import 'package:budget/struct/settings.dart';
 import 'package:budget/widgets/button.dart';
@@ -209,7 +210,8 @@ class _SelectCategoryImageState extends State<SelectCategoryImage> {
               : SizedBox.shrink(),
           Padding(
             padding: const EdgeInsetsDirectional.only(top: 8.0),
-            child: SuggestIcon(),
+            // Kerb: suggestions went to the Cashew developer.
+            child: showLegacyTools ? SuggestIcon() : SizedBox.shrink(),
           ),
         ],
       ),

@@ -89,16 +89,10 @@ class _AppLinksNativeState extends State<AppLinksNative> {
     super.dispose();
   }
 
-  Future<void> initAppLinks() async {
-    Uri? appLink = await _appLinks.getInitialLink();
-    if (appLink != null) {
-      // This delay may or may not be needed...
-      // we need to make sure Material navigator is accessible by the context though!
-      Future.delayed(Duration(milliseconds: 0), () {
-        executeAppLink(navigatorKey.currentContext, appLink);
-      });
-    }
-
+  // Kerb: the stream also delivers the link that opened the app. Asking for it
+  // separately ran it twice on a cold start, and again whenever this widget
+  // was rebuilt.
+  void initAppLinks() {
     _linkSubscription = _appLinks.uriLinkStream.listen((uri) {
       executeAppLink(navigatorKey.currentContext, uri);
     });
@@ -237,22 +231,53 @@ Future processAddTransactionRouteFromParams(
   TransactionWallet? wallet = await getWalletFromParams(params);
   DateTime? dateCreated = await getDateTimeFromParams(params, context);
   double amount = getAmountFromParams(params);
+  final String? title = params["title"] ?? params["name"];
+  final String? notes = params["notes"] ?? params["note"];
   // Add a delay so the keyboard can focus
   await Future.delayed(Duration(milliseconds: 50), () async {
     await pushRoute(
       context,
       AddTransactionPage(
         routesToPopAfterDelete: RoutesToPopAfterDelete.None,
-        selectedAmount: amount,
+        selectedAmount: amount == 0 ? null : amount,
+        askAmountOnly: mainAndSubCategory.main != null && amount != 0,
         selectedCategory: mainAndSubCategory.main,
         selectedSubCategory: mainAndSubCategory.sub,
         selectedWallet: wallet,
         selectedDate: dateCreated,
-        selectedTitle: params["title"],
-        selectedNotes: params["notes"],
+        selectedTitle: title,
+        selectedNotes: notes,
       ),
     );
   });
+}
+
+/// Kerb: opens "add a purchase", for widgets, Shortcuts and kerb://add links:
+///
+///   kerb://add
+///   kerb://add?categoryPk=1            (or category=Groceries, by name)
+///   kerb://add?categoryPk=1&amount=3.50&title=Coffee
+///
+/// With a category it goes straight to the amount. Nothing is saved until he
+/// taps Add, so a link from anywhere is safe to follow.
+Future<void> openAddPurchase(BuildContext context,
+    [Map<String, String> params = const {}]) async {
+  final MainAndSubcategory category = await getMainAndSubcategoryFromParams({
+    for (final MapEntry<String, String> e in params.entries)
+      if (e.value.trim().isNotEmpty) e.key: e.value
+  });
+  final double amount = getAmountFromParams(params).abs();
+  await pushRoute(
+    context,
+    AddTransactionPage(
+      routesToPopAfterDelete: RoutesToPopAfterDelete.None,
+      askAmountOnly: category.main != null,
+      selectedCategory: category.main,
+      selectedSubCategory: category.sub,
+      selectedAmount: amount == 0 ? null : -amount,
+      selectedTitle: params["title"],
+    ),
+  );
 }
 
 Future processMessageToParse(
@@ -282,12 +307,29 @@ Future executeAppLink(BuildContext? context, Uri uri,
   if (appStateSettings["hasOnboarded"] != true) return;
   if (!appLinksThrottler.canProceed()) return;
 
+  final Map<String, String> params;
+  try {
+    params = parseAppLink(uri);
+  } catch (e) {
+    // Kerb: a badly encoded link, such as a lone % in a shop's name.
+    openSnackbar(SnackbarMessage(
+      title: "That link didn't work",
+      description: "Part of it couldn't be read",
+      icon: Icons.link_off_rounded,
+    ));
+    return;
+  }
+  if (uri.scheme == "kerb" && uri.host == "add") {
+    if (context != null) await openAddPurchase(context, params);
+    return;
+  }
+
   String endPoint = getApiEndpoint(uri);
-  Map<String, String> params = parseAppLink(uri);
 
   // Note these URIs must be unique from the launch from widget URIs!
   switch (endPoint) {
     case "addTransaction":
+    case "addTransactionRoute":
       if (context != null) {
         if (params["messageToParse"] != null &&
             appStateSettings["notificationScanningDebug"] == true) {
@@ -295,7 +337,10 @@ Future executeAppLink(BuildContext? context, Uri uri,
         } else if (params["JSON"] != null) {
           try {
             Map<String, dynamic> jsonData = json.decode(params["JSON"] ?? "");
-            for (dynamic transactionObject in jsonData["transactions"]) {
+            final List<dynamic> items = jsonData["transactions"];
+            // Kerb: any website can open a link, so nothing is added unasked.
+            if (!await confirmLinkTransactions(items.length)) return;
+            for (dynamic transactionObject in items) {
               Map<String, String> currentObject = {};
               transactionObject.forEach((key, value) {
                 currentObject[key] = value.toString();
@@ -314,38 +359,7 @@ Future executeAppLink(BuildContext? context, Uri uri,
             ));
           }
         } else {
-          dynamic res = await processAddTransactionFromParams(context, params);
-          if (onDebug != null) onDebug(res);
-        }
-      }
-      break;
-    case "addTransactionRoute":
-      if (context != null) {
-        if (params["messageToParse"] != null &&
-            appStateSettings["notificationScanningDebug"] == true) {
-          processMessageToParse(context, params);
-        } else if (params["JSON"] != null) {
-          try {
-            Map<String, dynamic> jsonData = json.decode(params["JSON"] ?? "");
-            for (dynamic transactionObject in jsonData["transactions"]) {
-              Map<String, String> currentObject = {};
-              transactionObject.forEach((key, value) {
-                currentObject[key] = value.toString();
-              });
-              dynamic res = await processAddTransactionRouteFromParams(
-                  context, currentObject);
-              if (onDebug != null) onDebug(res);
-            }
-          } catch (e) {
-            openSnackbar(SnackbarMessage(
-              title: "error-parsing-json".tr(),
-              description: e.toString(),
-              icon: appStateSettings["outlinedIcons"]
-                  ? Icons.warning_outlined
-                  : Icons.warning_rounded,
-            ));
-          }
-        } else {
+          // Kerb: filled in for him to check, never saved straight away.
           dynamic res =
               await processAddTransactionRouteFromParams(context, params);
           if (onDebug != null) onDebug(res);
@@ -411,9 +425,28 @@ Future executeAppLink(BuildContext? context, Uri uri,
 //   }
 // }
 
+// Kerb: reads "£1,234.50", and never lets in NaN, infinity or silly amounts.
 double getAmountFromParams(Map<String, String?> params) {
-  return double.tryParse(params["amount"] ?? "0") ?? 0;
+  final double? amount = double.tryParse(
+      (params["amount"] ?? "").replaceAll(RegExp(r"[£,\s]"), ""));
+  return amount == null || !amount.isFinite || amount.abs() > 9999999
+      ? 0
+      : amount;
 }
+
+Future<bool> confirmLinkTransactions(int count) async =>
+    await openPopup(
+      null,
+      icon: Icons.link_rounded,
+      title: count == 1 ? "Add 1 payment?" : "Add $count payments?",
+      description: "A link outside Kerb wants to add this. "
+          "Only say yes if you set it up yourself.",
+      onCancelLabel: "cancel".tr(),
+      onCancel: () => popRoute(null, false),
+      onSubmitLabel: "add".tr(),
+      onSubmit: () => popRoute(null, true),
+    ) ==
+    true;
 
 DateTime? getDateTimeFromParams(
     Map<String, String?> params, BuildContext context) {
@@ -543,12 +576,6 @@ String getApiEndpoint(Uri uri) {
   return uri.pathSegments.isNotEmpty ? uri.pathSegments.first : '';
 }
 
-Map<String, String> parseAppLink(Uri uri) {
-  Map<String, String> params = {};
-
-  uri.queryParameters.forEach((key, value) {
-    params[key] = Uri.decodeComponent(value);
-  });
-
-  return params;
-}
+// Kerb: queryParameters is already decoded. Decoding it again broke any value
+// with a % in it.
+Map<String, String> parseAppLink(Uri uri) => {...uri.queryParameters};

@@ -1,5 +1,7 @@
 import 'package:budget/database/tables.dart';
 import 'package:budget/functions.dart';
+import 'package:budget/kerb/kerb_store.dart';
+import 'package:budget/kerb/monzo/monzo_state.dart';
 import 'package:budget/pages/addTransactionPage.dart';
 import 'package:budget/struct/databaseGlobal.dart';
 import 'package:budget/struct/settings.dart';
@@ -604,6 +606,18 @@ Future openUnpayDebtCreditPopup(
   );
 }
 
+// Kerb: once Monzo is connected, a planned payment in pounds arrives as the real
+// payment. Marking the planned one paid as well counted it twice whenever the
+// day or the name differed, so it waits for him to mark or skip it instead.
+Future<Set<String>> accountsFilledByMonzo() async {
+  final MonzoSyncState state = await MonzoSyncState.load(KerbStore.instance);
+  if (state.approvedAt == null) return {};
+  return {
+    for (final TransactionWallet w in await database.getAllWallets())
+      if ((w.currency ?? "gbp") == "gbp") w.walletPk
+  };
+}
+
 Future<bool> markSubscriptionsAsPaid(BuildContext context,
     {int? iteration}) async {
   if (appStateSettings["automaticallyPaySubscriptions"] ||
@@ -618,6 +632,9 @@ Future<bool> markSubscriptionsAsPaid(BuildContext context,
       if (appStateSettings["automaticallyPayRepetitive"])
         ...(await database.getAllOverdueRepetitiveTransactions().$2)
     ];
+
+    final Set<String> held = await accountsFilledByMonzo();
+    subscriptions.removeWhere((t) => held.contains(t.walletFk));
 
     // Handle creation of paired transfer entries
     Map<String, String> relatedMatchingPairs =
@@ -663,7 +680,9 @@ Future<bool> markUpcomingAsPaid() async {
   if (appStateSettings["automaticallyPayUpcoming"]) {
     List<Transaction> upcoming =
         await database.getAllOverdueUpcomingTransactions().$2;
+    final Set<String> held = await accountsFilledByMonzo();
     for (Transaction transaction in upcoming) {
+      if (held.contains(transaction.walletFk)) continue;
       // Only mark it as paid if it was not marked as unpaid at any point (createdAnotherFutureTransaction == false)
       // Add one minute so that if a notification is tapped right away, it will automatically be marked as paid since it will be overdue
       if (transaction.createdAnotherFutureTransaction != true &&

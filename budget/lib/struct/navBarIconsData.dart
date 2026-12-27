@@ -105,9 +105,9 @@ Map<String, NavBarIconData> getNavBarIconsData() {
     ),
     "more": NavBarIconData(
       iconData: appStateSettings["outlinedIcons"]
-          ? Icons.more_horiz_outlined
-          : Icons.more_horiz_rounded,
-      label: "more",
+          ? Icons.settings_outlined // Kerb: this tab is Settings.
+          : Icons.settings_rounded,
+      label: "settings",
       navigationIndexedStackIndex: 4,
     ),
     "about": NavBarIconData(

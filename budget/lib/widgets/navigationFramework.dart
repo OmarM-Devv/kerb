@@ -45,7 +45,6 @@ import 'package:budget/widgets/categoryIcon.dart';
 import 'package:budget/widgets/fab.dart';
 import 'package:budget/widgets/framework/popupFramework.dart';
 import 'package:budget/widgets/iconButtonScaled.dart';
-import 'package:budget/widgets/importDB.dart';
 import 'package:budget/widgets/moreIcons.dart';
 import 'package:budget/widgets/navigationSidebar.dart';
 import 'package:budget/widgets/notificationsSettings.dart';
@@ -411,13 +410,14 @@ class PageNavigationFrameworkState extends State<PageNavigationFramework> {
       bool isDatabaseCorruptedPopupShown = openDatabaseCorruptedPopup(context);
       if (isDatabaseCorruptedPopupShown) return;
 
-      await initializeNotificationsPlatform();
-
-      await setDailyNotifications(context);
+      // Kerb: what he tapped to open the app comes first. Behind the
+      // notification permission prompt it waited for an answer.
       await initializeDefaultDatabase();
+      initializeLocalizedMonthNames();
       runNotificationPayLoads(context);
       runQuickActionsPayLoads(context);
-      initializeLocalizedMonthNames();
+      await initializeNotificationsPlatform();
+      await setDailyNotifications(context);
       // Kerb: skip store, upstream popups and cloud login.
       await markSubscriptionsAsPaid(context);
       await markUpcomingAsPaid();
