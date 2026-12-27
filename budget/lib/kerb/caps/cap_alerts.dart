@@ -74,16 +74,19 @@ class CapAlertService {
         c.pk: c.name
     };
     for (final CapAlert alert in alerts) {
-      final text = capAlertText(
-          alert, names[alert.categoryPk] ?? "Category", formatGbpCompact);
-      try {
-        await notifier.show(alert, text.title, text.body);
-      } catch (e) {
-        debugPrint("Kerb caps: notification failed: ${e.runtimeType}");
-      }
+      await _send(alert, names[alert.categoryPk] ?? "Category");
     }
     debugPrint("Kerb caps: sent ${alerts.length} alert(s)");
     return alerts;
+  }
+
+  Future<void> _send(CapAlert alert, String name) async {
+    final text = capAlertText(alert, name, formatGbpCompact);
+    try {
+      await notifier.show(alert, text.title, text.body);
+    } catch (e) {
+      debugPrint("Kerb caps: notification failed: ${e.runtimeType}");
+    }
   }
 
   /// The food bucket spans multiple categories and has its own week start.
@@ -96,8 +99,7 @@ class CapAlertService {
     if (alerts.isEmpty) return;
     await store.setJson(key, ledger.toJson());
     for (final alert in alerts) {
-      final text = capAlertText(alert, 'Food out', formatGbpCompact);
-      await notifier.show(alert, text.title, text.body);
+      await _send(alert, 'Food out');
     }
   }
 
